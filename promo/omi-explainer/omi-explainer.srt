@@ -1,0 +1,39 @@
+1
+00:00:00,000 --> 00:00:03,781
+Meet Omi, your AI workspace for getting things done on your Mac.
+
+2
+00:00:03,761 --> 00:00:12,379
+Choose free local models with Ollama or Llama dot C P P, or connect your own API key for OpenAI, Anthropic, Gemini, Groq, Grok, OpenRouter, and more.
+
+3
+00:00:12,359 --> 00:00:19,385
+Pick a workspace, model, and mode: Ask to chat, Plan for read-only review, or Code with Omi’s Python terminal agent.
+
+4
+00:00:19,365 --> 00:00:25,435
+Your request goes to the chosen model. The agent uses tools in your selected project and returns a result.
+
+5
+00:00:25,415 --> 00:00:30,530
+You choose the permission level and see progress. Plan stays read-only; Code follows your approvals.
+
+6
+00:00:30,510 --> 00:00:34,351
+Schedule recurring read-only check-ins and review saved results in Omi.
+
+7
+00:00:34,331 --> 00:00:40,083
+With your approval, Omi can open supported Mac apps or prepare FaceTime; macOS asks before a call starts.
+
+8
+00:00:40,063 --> 00:00:47,407
+Built with React Native, a native Swift Mac bridge, and myagent version zero point two. Omi preview version zero point zero point one.
+
+9
+00:00:47,387 --> 00:00:54,731
+Run local models for free, or bring your own provider key. Omi stores provider keys in macOS Keychain; speed depends on your Mac.
+
+10
+00:00:54,711 --> 00:01:00,000
+Omi: one workspace for your AI workflow.

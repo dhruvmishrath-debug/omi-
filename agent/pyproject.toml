@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omi-local-agent"
+version = "0.2.0"
+description = "Local-first Omi coding assistant"
+requires-python = ">=3.9"
+
+[project.scripts]
+myagent = "myagent:main"
+
+[tool.setuptools]
+py-modules = ["myagent"]

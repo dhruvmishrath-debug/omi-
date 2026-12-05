@@ -1,0 +1,19 @@
+Meet Omi, your AI workspace for getting things done on your Mac.
+
+Choose free local models with Ollama or Llama dot C P P, or connect your own API key for OpenAI, Anthropic, Gemini, Groq, Grok, OpenRouter, and more.
+
+Pick a workspace, model, and mode: Ask to chat, Plan for read-only review, or Code with Omi’s Python terminal agent.
+
+Your request goes to the chosen model. The agent uses tools in your selected project and returns a result.
+
+You choose the permission level and see progress. Plan stays read-only; Code follows your approvals.
+
+Schedule recurring read-only check-ins and review saved results in Omi.
+
+With your approval, Omi can open supported Mac apps or prepare FaceTime; macOS asks before a call starts.
+
+Built with React Native, a native Swift Mac bridge, and myagent version zero point two. Omi preview version zero point zero point one.
+
+Run local models for free, or bring your own provider key. Omi stores provider keys in macOS Keychain; speed depends on your Mac.
+
+Omi: one workspace for your AI workflow.
