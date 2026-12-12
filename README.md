@@ -1,42 +1,118 @@
 # Omi
 
-**A local-first AI assistant for macOS, with a React Native companion for Android and iOS.** Chat with local or hosted models, plan work, and use a coding agent in a folder you choose.
+<p align="center">
+  <img src="assets/omi-app-icon.png" width="112" alt="Omi app icon" />
+</p>
 
-[![Watch the Omi demo](promo/omi-explainer/poster.png)](promo/omi-explainer/omi-explainer-60s.mp4)
+<h3 align="center">A local-first AI work assistant for your Mac, with a phone companion.</h3>
 
-[Watch the 60-second demo](promo/omi-explainer/omi-explainer-60s.mp4) · [Transcript](promo/omi-explainer/narration.txt) · [Subtitles](promo/omi-explainer/omi-explainer.srt)
+<p align="center">
+  Ask questions, plan work, edit a project with a coding agent, run commands, and preview a local website — all from one desktop app.
+</p>
 
-[![GitHub stars](https://img.shields.io/github/stars/dhruvmishrath-debug/omi-?style=social)](https://github.com/dhruvmishrath-debug/omi-/stargazers)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![macOS](https://img.shields.io/badge/macOS-14%2B-black)](https://github.com/dhruvmishrath-debug/omi-)
-[![React Native](https://img.shields.io/badge/React_Native-companion-61dafb)](companion/README.md)
+<p align="center">
+  <a href="https://github.com/dhruvmishrath-debug/omi-/stargazers"><img src="https://img.shields.io/github/stars/dhruvmishrath-debug/omi-?style=social" alt="GitHub stars" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="Apache 2.0 license" /></a>
+  <a href="https://github.com/dhruvmishrath-debug/omi-/releases"><img src="https://img.shields.io/github/v/release/dhruvmishrath-debug/omi-?include_prereleases&display_name=tag" alt="GitHub release" /></a>
+  <a href="companion/README.md"><img src="https://img.shields.io/badge/Companion-Android%20%7C%20iOS-61dafb" alt="Android and iOS companion" /></a>
+</p>
 
-If Omi is useful to you, [give the repository a star](https://github.com/dhruvmishrath-debug/omi-/stargazers). Stars help other developers discover the project. Issues, ideas, and pull requests are welcome.
+<p align="center">
+  <a href="promo/omi-explainer/omi-explainer-60s.mp4"><img src="promo/omi-explainer/poster.png" alt="Watch the Omi 60-second overview" width="760" /></a>
+</p>
 
-## What Omi can do
+<p align="center">
+  <a href="promo/omi-explainer/omi-explainer-60s.mp4">▶ Watch the 60-second overview</a> ·
+  <a href="promo/omi-explainer/narration.txt">Read the narration</a> ·
+  <a href="promo/omi-explainer/omi-explainer.srt">View subtitles</a>
+</p>
 
-- **Ask** a connected model questions and continue conversations in named chats.
-- **Plan** work by having the coding agent inspect a selected project without editing it.
-- **Code** in a selected workspace with a local terminal agent or a supported coding CLI.
-- **Build and debug projects:** use the workspace Files tab to preview text/code, the Terminal tab to run approved build or test commands, and the Browser tab to open a local development URL in Chrome or Safari.
-- **Choose a model:** run a local Ollama model, or connect a provider using your own API key.
-- **Use the desktop Mini:** dictate or type, switch chats, and review replies in a floating window.
-- **Work from your phone:** pair the Android or iOS companion to view chat history, send prompts to the Mac, and optionally use the Mac screen and cursor.
-- **Automate and control:** schedule read-only workspace checks, search Chrome or Safari tabs, open supported apps, and use supported macOS controls.
+> **Project status:** Omi is an actively developed community preview. The macOS app and React Native companion are provided as source. The GitHub Releases page currently has no published Android APK; use the build steps below to create one. A release download link will become available there when an APK is published.
 
-Omi is a community preview. It does not currently provide Omi accounts, cloud chat sync, or a built-in internet relay. Phone-to-Mac QR pairing is for the same private Wi-Fi. For separate networks, use a private HTTPS or VPN connection such as Tailscale. Remote computer tasks require the Mac to be awake, online, and running Omi.
+If Omi is useful to you, [star the repository](https://github.com/dhruvmishrath-debug/omi-/stargazers). Stars help people discover the project. Bug reports, clear reproduction steps, and focused pull requests are welcome.
 
-## Quick start: macOS
+## Contents
+
+- [What Omi is](#what-omi-is)
+- [Features](#features)
+- [Downloads and platform status](#downloads-and-platform-status)
+- [Quick start for macOS](#quick-start-for-macos)
+- [Connect an AI model](#connect-an-ai-model)
+- [Ask, Plan, and Code](#ask-plan-and-code)
+- [Build apps and websites with Omi](#build-apps-and-websites-with-omi)
+- [Install the phone companion](#install-the-phone-companion)
+- [Build an Android APK](#build-an-android-apk)
+- [Pair a phone with your computer](#pair-a-phone-with-your-computer)
+- [Remote access over the internet](#remote-access-over-the-internet)
+- [Browser, desktop controls, and Android mirroring](#browser-desktop-controls-and-android-mirroring)
+- [Privacy, permissions, and safety](#privacy-permissions-and-safety)
+- [Troubleshooting](#troubleshooting)
+- [Repository map](#repository-map)
+- [Contributing](#contributing)
+- [License](#license)
+
+## What Omi is
+
+Omi brings an AI chat interface and project workspace to macOS. Choose a model, select a folder, and use the mode that fits your task: ask a question, make a plan, or work with a coding agent. Omi includes tools to inspect project files, run terminal commands, and open a local development site in Chrome or Safari.
+
+The Android and iOS companion is built with Expo and React Native. It can pair with an Omi computer host, show conversations, send prompts to the host model, and — when explicitly enabled and permitted — provide remote screen and cursor controls. It is an optional companion, not a prerequisite for using the Mac app.
+
+Omi is designed around local control. You choose where project files live and which model handles each request. A local Ollama model can run without a provider API fee; a hosted model needs its own account, network access, and may charge for use.
+
+### Important current limits
+
+- Omi does not yet provide Omi-owned accounts, cloud chat sync, or a hosted relay service.
+- The QR pairing flow is for devices on the same private Wi-Fi network. For different networks, set up a private VPN or HTTPS route yourself; see [Remote access](#remote-access-over-the-internet).
+- Remote work requires the computer to remain awake, online, and running the Omi host.
+- Omi does not install or run arbitrary models on the phone. A paired phone sends requests to the selected model on the host computer.
+- The Windows experience is a browser-based host preview, not a native Windows desktop application.
+- Android and iOS are source/Expo companion targets. Check the release page for a downloadable installer; there is no published APK at the time of this README update.
+
+## Features
+
+| Area | What you can do |
+| --- | --- |
+| Chat | Keep named conversations and continue them from the Mac or paired phone. |
+| Model choice | Use a model served by Ollama or connect a supported hosted provider with your own key. |
+| Plan mode | Ask the coding agent to inspect a selected workspace and propose steps without editing files. |
+| Code mode | Work in a selected project with a supported coding agent and review requested actions. |
+| Project tools | Browse text and source files, run approved terminal commands, and inspect results. |
+| Website preview | Open a local development URL in Chrome or Safari from the Browser panel. |
+| Mini | Use Omi’s floating desktop interface for quick prompts and chat switching. |
+| Phone companion | View host conversations and send prompts from Android or iOS after pairing. |
+| Optional controls | Share the Mac screen and use supported cursor actions after granting permissions. |
+| Playbooks | Use the repository’s Markdown task guides in [`skills/`](skills/README.md). |
+
+## Downloads and platform status
+
+### macOS
+
+Build Omi from source using the [macOS quick start](#quick-start-for-macos), or open the Xcode workspace at `macos/Omi.xcworkspace`. macOS 14 or later is the current target.
+
+### Android APK
+
+**No APK has been published to GitHub Releases yet**, so a direct install link is not available today. When a release is published, download it from [Omi Releases](https://github.com/dhruvmishrath-debug/omi-/releases). To build an APK locally now, follow [Build an Android APK](#build-an-android-apk). The current Gradle template signs its release variant with the debug key; it is suitable for local preview only, not a production app-store release.
+
+### iOS
+
+Use Expo Go for development or build from the companion source on a Mac with Xcode. See [Install the phone companion](#install-the-phone-companion) and [`companion/README.md`](companion/README.md). No App Store distribution is currently published.
+
+### Windows
+
+The companion host includes a browser-based preview that can be opened on Windows. Native Windows desktop support is not currently included. Phone pairing over separate networks needs a private VPN or HTTPS route.
+
+## Quick start for macOS
 
 ### Requirements
 
 - macOS 14 or later
-- Xcode 16.1 or later, opened once to install its components
+- Xcode 16.1 or later, opened once to install its additional components
 - Node.js 20.19.4 or later and npm
-- Ruby with Bundler
-- Python 3.9 or later for the coding agent
+- Ruby and Bundler
+- Python 3.9 or later for the companion host and local coding tools
+- Optional: Ollama and a model compatible with your Mac
 
-### Build and launch
+### 1. Get the source and install dependencies
 
 ```sh
 git clone https://github.com/dhruvmishrath-debug/omi-.git
@@ -44,18 +120,33 @@ cd omi-
 npm ci
 bundle install
 (cd macos && bundle exec pod install)
+```
+
+### 2. Start Metro
+
+Keep this process running in its own Terminal window:
+
+```sh
 npm start
 ```
 
-In a second Terminal window, from the same project directory:
+Metro normally uses port `8081`. If it reports `EADDRINUSE`, another Metro process is already using that port. Reuse the running server or identify and stop the old process before starting a second one. Do not start several servers on the same port.
+
+### 3. Build and launch Omi
+
+In another Terminal window, from the repository root:
 
 ```sh
 npm run macos -- --scheme Omi-macOS --no-packager
 ```
 
-Or open `macos/Omi.xcworkspace` in Xcode, select **Omi-macOS → My Mac**, and click **Run**. If Xcode cannot find Node, set `NODE_BINARY` in your local `macos/.xcode.env.local` to the path printed by `command -v node`.
+Alternatively, open `macos/Omi.xcworkspace` in Xcode, choose the **Omi-macOS** scheme and **My Mac** destination, then click **Run**.
 
-To build and launch with JavaScript bundled:
+If Xcode cannot find Node, create `macos/.xcode.env.local` and set `NODE_BINARY` to the path returned by `command -v node`. This file is local configuration; do not commit it.
+
+### Build with JavaScript bundled
+
+To build a standalone Debug app bundle from Terminal:
 
 ```sh
 xcodebuild -workspace macos/Omi.xcworkspace -scheme Omi-macOS \
@@ -63,78 +154,316 @@ xcodebuild -workspace macos/Omi.xcworkspace -scheme Omi-macOS \
 open macos/build/Build/Products/Debug/Omi.app
 ```
 
-## Connect a model
+### Install the companion host dependencies
 
-### Local model (no provider API fee)
-
-Install [Ollama for macOS](https://ollama.com/download/mac), then download a model your Mac can run:
+The optional local host and encrypted same-network pairing use Python packages. From the repository root:
 
 ```sh
-ollama pull qwen2.5-coder:7b
+python3 -m venv "$HOME/.omi/companion-venv"
+"$HOME/.omi/companion-venv/bin/python" -m pip install \
+  -r companion/wireless-requirements.txt \
+  -r companion/requirements.txt
 ```
 
-In Omi, open **Settings → Models → Find installed local models** and choose **Use in Omi**. Local inference uses your Mac’s memory and compute. Larger models need more memory and may respond more slowly.
+Keep the virtual environment outside the repository. The Mac app can also manage its supported host setup through its settings.
 
-### Hosted model
+## Connect an AI model
 
-Open **Settings → Models → Add a model provider**, enter your provider’s API key, load or enter a model ID, then save and test the connection. Omi stores provider keys in macOS Keychain. Prompts and the project context needed for a task are sent to the provider you choose, whose own pricing and data policies apply. Supported choices include OpenAI, Anthropic, Gemini, Groq, Grok, OpenRouter, NVIDIA, OpenCode, Ollama, and compatible endpoints.
+### Local model with Ollama
 
-## Use Ask, Plan, and Code
+1. Install [Ollama for macOS](https://ollama.com/download/mac).
+2. Download a model your Mac has enough memory to run. For example:
 
-| Mode | Use it for | Example |
+   ```sh
+   ollama pull qwen2.5-coder:7b
+   ```
+
+3. Open Omi and go to **Settings → Models**.
+4. Choose **Find installed local models**, select the model, and choose **Use in Omi**.
+5. Send a short prompt to confirm that the model responds.
+
+Local inference avoids a provider API fee, but it still uses your computer’s memory, processor, and power. Omi can start the Ollama app when needed; it does not automatically download model weights. The first model download can be several gigabytes.
+
+### Hosted model provider
+
+1. Open **Settings → Models → Add a model provider**.
+2. Choose a provider and enter your own API key.
+3. Select or enter the provider’s model ID.
+4. Save and use the connection test.
+
+Provider keys are stored in macOS Keychain. Prompts and the context needed for an answer go to the provider you selected, under that provider’s pricing and privacy terms. Supported options include OpenAI, Anthropic, Gemini, Groq, Grok, OpenRouter, NVIDIA, OpenCode, Ollama, and compatible endpoints. Availability depends on the current app build and provider configuration.
+
+## Ask, Plan, and Code
+
+| Mode | Good for | Example request |
 | --- | --- | --- |
-| **Ask** | Questions, explanations, and supported desktop actions | “Explain what this error means.” |
-| **Plan** | Inspecting a selected project and proposing steps | “Review this project and list the files involved in startup.” |
-| **Code** | Making changes in the selected workspace with the coding agent | “Fix the empty state and explain the change.” |
+| **Ask** | Questions, explanations, and supported desktop actions | “Explain this compiler error and suggest a fix.” |
+| **Plan** | Exploring a workspace and preparing an implementation plan | “Inspect the sign-in flow and list the files I should change.” |
+| **Code** | Editing a selected project with a supported coding agent | “Fix the empty state and add a loading indicator.” |
 
-Choose a workspace before asking Omi to inspect or edit project files. Code mode may run commands with your user account’s permissions; review Omi’s approval settings and use a workspace you trust.
+Before using Plan or Code, select the intended project workspace. The workspace controls which project files the agent sees by default. Review the approval setting before running commands: a terminal command can have the same operating-system access as your user account, depending on the environment and permissions you grant.
 
-The **Files** panel previews text files in the selected workspace. The **Terminal** panel runs a command from that folder and asks for approval before execution; a command can still access other files on your Mac. For a website, start its development server in Terminal and enter its local URL in **Browser** to preview it in Chrome or Safari.
+The **Files** panel previews text and source files. The **Terminal** panel runs commands from the selected workspace and asks for approval according to your configured action mode. A coding agent can inspect compiler output and revise code, but generated code still needs review and verification.
 
-## Use Omi Companion
+## Build apps and websites with Omi
 
-The Expo app runs on Android and iOS. Install it from source or use Expo Go for development. The phone companion can read the paired computer’s chats, send prompts to its model, and optionally show the Mac screen and cursor controls.
+Omi is a coding workspace and agent interface; it is not itself a compiler or a guarantee that every generated app will be production-ready. The selected model and installed project toolchain do the work together.
 
-1. Follow the [phone and companion guide](companion/README.md) to install dependencies and start the app.
+1. Open the project folder as the Omi workspace.
+2. In **Plan**, ask Omi to map the code, identify the change, and propose the checks.
+3. Switch to **Code** and request a small, concrete change.
+4. Review proposed file edits and command approvals.
+5. Use **Terminal** to run the project’s install, build, and test commands. For example, many JavaScript projects use:
+
+   ```sh
+   npm install
+   npm run build
+   npm test
+   ```
+
+   Use the scripts actually defined by that project’s `package.json`.
+6. For a website, start its development server (often `npm run dev`) and note the local URL it prints, such as `http://localhost:5173`.
+7. Open the **Browser** panel, enter the local URL, and choose Chrome or Safari to preview it.
+8. Ask Code mode to address specific errors, then rerun the relevant build or test command.
+9. Review the final diff and commit your work using Git.
+
+Omi’s Browser panel opens the site in Chrome or Safari; it is not a built-in browser engine. The coding agent depends on the selected model or coding CLI being installed and configured. Some local models can chat but do not support the tool calls required for autonomous code edits.
+
+## Install the phone companion
+
+The companion app uses Expo and React Native. For the fastest development preview, install [Expo Go](https://expo.dev/go?sdkVersion=58) on the phone. From the repository root:
+
+```sh
+cd companion/expo
+npm ci
+npm start
+```
+
+Scan the terminal QR code with Expo Go on Android. On an iPhone, scan with the Camera app and open the project in Expo Go. Expo Go requires the phone and development computer to be able to reach each other; network restrictions can prevent discovery.
+
+### Reserve the desktop Metro port
+
+Omi’s desktop React Native app commonly uses port `8081`. To run Expo for the phone on `8082` instead:
+
+```sh
+npm start -- --localhost --port 8082
+```
+
+For an Android phone connected by USB with Expo Go installed, use another Terminal window:
+
+```sh
+adb reverse tcp:8082 tcp:8082
+adb reverse tcp:8765 tcp:8765
+adb shell am start -a android.intent.action.VIEW \
+  -d 'exp://127.0.0.1:8082' -p host.exp.exponent
+```
+
+The Expo server loads the mobile UI. Starting Expo alone does not start the Omi computer host or pair a phone. The complete phone workflow is in [`companion/README.md`](companion/README.md).
+
+## Build an Android APK
+
+### Requirements
+
+- Java 17
+- Android SDK Platform 37 and Build Tools 37.0.0
+- Android NDK 27.1.12297006
+- CMake 3.22.1
+- Node.js version supported by Expo SDK 58
+- Available disk space for Gradle, the Android SDK, and native build outputs
+
+Install the Android SDK components with Android Studio’s SDK Manager. Set `ANDROID_HOME` to the SDK directory and ensure its `platform-tools` directory is on `PATH`. Set `JAVA_HOME` to a Java 17 installation. Check the environment before building:
+
+```sh
+java -version
+echo "$JAVA_HOME"
+echo "$ANDROID_HOME"
+adb version
+```
+
+### Build an ARM64 release APK
+
+Run from the repository root:
+
+```sh
+cd companion/expo
+npm ci
+npx expo prebuild --platform android
+cd android
+./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
+The generated file is:
+
+```text
+companion/expo/android/app/build/outputs/apk/release/app-release.apk
+```
+
+Install it on a connected, authorized Android device with:
+
+```sh
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+The repository’s current Gradle template signs the release variant with the standard debug key for local testing. **Do not treat that as a production signing setup.** For store distribution, configure a private upload/release keystore, keep it out of Git, and retain secure backups; updates must be signed with the same private key. Never publish a keystore or passwords in the repository.
+
+### APK download link
+
+When a signed preview APK is published, it will be listed on the [GitHub Releases page](https://github.com/dhruvmishrath-debug/omi-/releases). There is no release asset to download yet. This README deliberately does not link to a guessed or nonexistent `.apk` URL.
+
+## Pair a phone with your computer
+
+### Start the computer host
+
+The companion host can run Ollama-backed chats and optional computer controls. Start Ollama and install a model first. From the Omi repository root, run:
+
+```sh
+python3 companion/host.py --model llama3.2:3b
+```
+
+Use a model installed on your computer. For the `omi-local:v1` model, if installed, run:
+
+```sh
+python3 companion/host.py --model omi-local:v1
+```
+
+The host prints its address and a temporary pairing key when it starts. Keep the terminal process running while using the phone connection. If port `8765` is already in use, stop the existing host with Control-C before starting another one.
+
+To enable workspace planning and code actions for a project, pass its path. Code mode can be enabled with `--allow-code`:
+
+```sh
+python3 companion/host.py --model omi-local:v1 \
+  --workspace "/path/to/your/project" --allow-code
+```
+
+Review each requested code action and protect important work with Git backups. Use the matching platform launcher in `companion/` when you want its supported host options.
+
+### Pair on the same private Wi-Fi
+
+1. Connect the Mac and phone to the same private Wi-Fi.
 2. On the Mac, open **Omi → Settings → General → Pair a phone → Show QR**.
-3. On the phone, open Omi Companion and scan the QR. Keep both devices on the same private Wi-Fi for local pairing.
+3. Keep Omi and the pairing host running.
+4. On the phone, open Omi Companion and tap **Scan pairing QR**.
+5. Grant camera access if asked and scan the current QR code.
+6. Confirm the connected status, then open a chat and send a simple test prompt.
 
-The guide also covers APK builds, Windows host preview, private HTTPS pairing, and Android screen mirroring. These are separate setup paths; Omi does not yet relay phone commands through a hosted Omi cloud service.
+Pairing codes expire after a short time and are intended for a single phone connection. Stop and restart the host to rotate the key. If the phone cannot reach the Mac, check that both devices are on the same network and that the Mac firewall or router is not blocking the host port.
 
-## Privacy and permissions
+The app can show companion typing/search activity on the Mac when **Show phone typing and searches** is enabled before generating the pairing code. Screen sharing and cursor controls are separate optional permissions.
 
-- Model provider API keys are stored in macOS Keychain and are not included in history exports.
-- Chat history is stored on the computer. The companion host keeps a separate local history that the Mac app can display.
-- Screen sharing and computer input are optional. Enable them only when needed and grant macOS Screen Recording or Accessibility access when prompted.
-- Browser and app control depend on macOS Automation and Accessibility permissions.
-- Hosted model providers receive the prompts and context needed to answer your request. Review the provider’s privacy and billing terms.
+## Remote access over the internet
 
-## Omi skills and playbooks
+The built-in QR pairing is a local-network flow; it does not create a public Omi account or internet relay. For a long-distance connection, both devices need a secure private route to the host. A common approach is a private VPN such as Tailscale:
 
-This repository includes reusable Markdown playbooks for common Omi tasks. Start at [`skills/README.md`](skills/README.md) to browse project discovery, bug fixing, UI work, code review, verification, documentation, and release preparation. They are reference instructions for Omi and contributors; they do not add automatic skill loading to the app.
+1. Install the VPN on the Mac and phone and sign both into the same private network.
+2. Keep the Omi host listening on the Mac’s loopback interface.
+3. Configure the VPN’s HTTPS serving feature to proxy the host port `8765` securely.
+4. Enter the resulting private HTTPS address and the current pairing key in the phone app’s **Use address and key** flow.
+5. Test with a harmless request before relying on the remote connection.
 
-## Project map
+Follow the VPN provider’s current security instructions. Do not expose an unauthenticated host port directly to the public internet. The Mac must stay awake, online, and running the host. Remote screen updates can be slower than local Wi-Fi and are not a continuous low-latency video stream. Omi does not currently sync chat history through its own cloud account.
+
+## Browser, desktop controls, and Android mirroring
+
+### Browser preview
+
+Start your website or local service in the project Terminal, then enter its local development URL in Omi’s **Browser** panel. Omi can open supported local URLs in Chrome or Safari. The selected browser must be installed, and macOS may ask you to approve Automation access.
+
+### Mac screen and cursor controls
+
+Computer control is optional. Install the Python requirements from the companion guide and start the host with `--screen` when you want to share/control the primary Mac display. macOS may request:
+
+- **Screen Recording** permission to view the display
+- **Accessibility** permission for supported clicks and keyboard input
+- **Automation** permission for supported browser/app actions
+
+Grant only the permissions needed for the task. Stop the host or turn off screen sharing when finished. The current screen feature sends refreshed captures and is not a full-motion remote desktop stream.
+
+### Mirror an Android phone on the Mac
+
+Omi can launch `scrcpy` for Android mirroring. This is a separate developer-tool workflow and needs Android Platform Tools plus `scrcpy`; it does not work as an internet relay.
+
+```sh
+brew install scrcpy
+brew install --cask android-platform-tools
+```
+
+For wireless debugging, follow Android’s **Developer options → Wireless debugging → Pair device with pairing code** flow while both devices are on the same Wi-Fi. Enter the pairing address and code in **Omi → Settings → General → Android wireless mirroring**, then connect using the address and port shown by Android. Android’s pairing and connection ports may differ.
+
+For USB-authorized Android debugging, connect one device and run from the repository root:
+
+```sh
+python3 companion/host.py --mirror-android
+```
+
+The mirror opens in a separate `scrcpy` window. See the detailed notes in [`companion/README.md`](companion/README.md).
+
+## Privacy, permissions, and safety
+
+- Omi stores chat history locally on the computer. Companion-host history is a separate local data source.
+- Model API keys are stored in macOS Keychain and are not included in history exports.
+- When you choose a hosted model, its provider receives the prompt and context needed to answer.
+- Local Ollama prompts stay on the computer unless you configure another networked service.
+- Project tools operate on the workspace you select, but a shell command can access more than that folder depending on your user permissions.
+- Screen viewing, cursor input, browser control, and phone pairing should be enabled only when you intend to use them.
+- Treat pairing keys like temporary passwords. Do not post them in issues, screenshots, or public logs.
+- Review generated code, terminal commands, and external messages before relying on them.
+
+Read [`LICENSE`](LICENSE) and your model provider’s terms before distributing or deploying software generated with Omi.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| `listen EADDRINUSE ... 8081` | Metro is already running. Reuse it, or stop the old Metro process before starting another. For Expo, use `npm start -- --port 8082`. |
+| `java` not found / Gradle cannot find Java | Install Java 17, set `JAVA_HOME`, open a new Terminal, and confirm `java -version` works. |
+| Gradle cannot find Android SDK | Install the required SDK platform/build tools, set `ANDROID_HOME`, and confirm `adb version` works. |
+| `adb: device unauthorized` | Unlock the phone, accept the USB debugging prompt, then retry. For wireless debugging, pair from Android’s Wireless debugging screen first. |
+| Simulator says `.app` file does not exist | The simulator install command ran before a successful iOS build. Build the app first and use the actual product path printed by Xcode. |
+| `python3 companion/host.py` says file not found | Run `cd` into the cloned Omi repository first; `companion/host.py` is relative to that root. |
+| Phone says the computer timed out | Confirm the host process is running, use the current pairing key, check network/firewall access, and verify the address is reachable from the phone. |
+| Phone and Mac are on different networks | Local QR pairing will not cross the internet. Set up a private VPN/HTTPS route as described above. |
+| Ollama cannot be reached | Open Ollama on the host, check `ollama list`, and confirm the selected model is installed and the host can reach Ollama. |
+| A model answers but cannot edit code | The model or agent may not support tool use. Configure a coding agent/tool-capable model and choose the workspace. |
+| Build fails in a Swift file | Capture the first Swift `error:` line; the final Xcode exit code alone is not enough to identify the cause. |
+| Chrome or Safari automation is denied | Open **System Settings → Privacy & Security → Automation** and enable the requested browser permission for Omi. Relaunch Omi if macOS keeps showing the old permission state. |
+
+For a useful bug report, include the macOS/Android/iOS version, Omi commit or release, exact command, the first relevant error, and steps to reproduce. Remove API keys, pairing codes, personal chat text, and other secrets first.
+
+## Repository map
 
 | Path | Contents |
 | --- | --- |
-| [`App.tsx`](App.tsx) | macOS chat, settings, models, permissions, and desktop Mini |
+| [`App.tsx`](App.tsx) | macOS chat, settings, model selection, and Mini UI |
 | [`models.ts`](models.ts) | Model providers, requests, and secure preferences |
-| [`macos/`](macos/) | Xcode project and Swift integrations |
-| [`agent/`](agent/) | Local terminal coding agent and its guide |
-| [`companion/`](companion/) | Expo companion, local host, pairing, and screen controls |
-| [`skills/`](skills/) | Reusable Markdown task playbooks |
-| [`__tests__/`](__tests__/) | App and model tests |
-| [`promo/omi-explainer/`](promo/omi-explainer/) | Demo video, transcript, subtitles, and source |
+| [`macos/`](macos/) | Xcode workspace and Swift native integrations |
+| [`agent/`](agent/) | Local terminal coding agent and setup guide |
+| [`companion/expo/`](companion/expo/) | Expo and React Native Android/iOS application |
+| [`companion/`](companion/) | Pairing host, launchers, connection guide, and screen tools |
+| [`skills/`](skills/README.md) | Markdown playbooks for common Omi development tasks |
+| [`__tests__/`](__tests__/) | JavaScript/TypeScript tests |
+| [`promo/omi-explainer/`](promo/omi-explainer/) | Overview video, poster, narration, and subtitles |
+| [`promo/omi-micro-ad/`](promo/omi-micro-ad/) | Short Omi promo video |
 
 ## Contributing
 
-Bug reports and focused improvements are welcome. Before opening a pull request, read [`CONTRIBUTING.md`](CONTRIBUTING.md), describe the change, and include the checks you ran. Keep credentials, local configuration, and generated build files out of commits.
+Contributions that improve reliability, accessibility, documentation, and platform support are welcome. Before making a change:
 
-- [Browse open issues](https://github.com/dhruvmishrath-debug/omi-/issues)
-- [Request a feature](https://github.com/dhruvmishrath-debug/omi-/issues/new)
-- [View the contribution guide](CONTRIBUTING.md)
-- [Star Omi on GitHub](https://github.com/dhruvmishrath-debug/omi-/stargazers)
+1. Read [`CONTRIBUTING.md`](CONTRIBUTING.md).
+2. Search for an existing issue or open one with a clear description.
+3. Keep the change focused and avoid committing credentials, local settings, generated build folders, or personal data.
+4. Run the checks relevant to the files you changed and report the exact commands and results.
+5. Include screenshots or a short recording for visible UI changes when practical.
+6. Open a pull request with the problem, approach, limitations, and verification notes.
+
+Useful project links:
+
+- [Browse issues](https://github.com/dhruvmishrath-debug/omi-/issues)
+- [Report a bug or request a feature](https://github.com/dhruvmishrath-debug/omi-/issues/new)
+- [Read the contribution guide](CONTRIBUTING.md)
+- [Browse Omi task skills](skills/README.md)
+- [View releases and downloads](https://github.com/dhruvmishrath-debug/omi-/releases)
+- [Star Omi](https://github.com/dhruvmishrath-debug/omi-/stargazers)
 
 ## License
 
-Omi is released under the [Apache License 2.0](LICENSE).
+Omi is distributed under the [Apache License 2.0](LICENSE). See the license file for permissions, conditions, and limitations.
