@@ -1,31 +1,41 @@
-# Omi for macOS
+# Omi
 
-Omi is a macOS AI assistant with a React Native phone companion. Ask questions, plan work, or edit a project with a coding agent. Use Ollama locally or connect a hosted model with your own API key.
+**A local-first AI assistant for macOS, with a React Native companion for Android and iOS.** Chat with local or hosted models, plan work, and use a coding agent in a folder you choose.
 
-[![Watch the one-minute Omi demo](promo/omi-explainer/poster.png)](promo/omi-explainer/omi-explainer-60s.mp4)
+[![Watch the Omi demo](promo/omi-explainer/poster.png)](promo/omi-explainer/omi-explainer-60s.mp4)
 
-**[Watch the 60-second demo](promo/omi-explainer/omi-explainer-60s.mp4)** · [Read the transcript](promo/omi-explainer/narration.txt) · [Download subtitles](promo/omi-explainer/omi-explainer.srt)
+[Watch the 60-second demo](promo/omi-explainer/omi-explainer-60s.mp4) · [Transcript](promo/omi-explainer/narration.txt) · [Subtitles](promo/omi-explainer/omi-explainer.srt)
 
-## Phone and desktop
+[![GitHub stars](https://img.shields.io/github/stars/dhruvmishrath-debug/omi-?style=social)](https://github.com/dhruvmishrath-debug/omi-/stargazers)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![macOS](https://img.shields.io/badge/macOS-14%2B-black)](https://github.com/dhruvmishrath-debug/omi-)
+[![React Native](https://img.shields.io/badge/React_Native-companion-61dafb)](companion/README.md)
 
-| Platform | How to run Omi |
-| --- | --- |
-| macOS | Build the desktop app with Xcode. Follow the setup below. |
-| Android | Install a standalone Expo APK or open the project in Expo Go. |
-| iPhone | Open the companion in Expo Go or build the React Native app with Xcode. |
-| Windows | Run the Python companion host and open its local browser interface. |
+If Omi is useful to you, [give the repository a star](https://github.com/dhruvmishrath-debug/omi-/stargazers). Stars help other developers discover the project. Issues, ideas, and pull requests are welcome.
 
-To pair over Wi-Fi, open **Omi → Settings → General → Pair a phone** on the Mac and scan its QR in Omi Companion. The **Phone** row on the Mac shows live phone drafts and searches when enabled. Open the corresponding chat to see sent messages and replies.
+## What Omi can do
 
-Turn on **Share this Mac’s screen** before generating a QR to view and control the Mac from the phone. Use **Android wireless mirroring** on the same settings page to open your Android screen in a separate scrcpy window.
+- **Ask** a connected model questions and continue conversations in named chats.
+- **Plan** work by having the coding agent inspect a selected project without editing it.
+- **Code** in a selected workspace with a local terminal agent or a supported coding CLI.
+- **Choose a model:** run a local Ollama model, or connect a provider using your own API key.
+- **Use the desktop Mini:** dictate or type, switch chats, and review replies in a floating window.
+- **Work from your phone:** pair the Android or iOS companion to view chat history, send prompts to the Mac, and optionally use the Mac screen and cursor.
+- **Automate and control:** schedule read-only workspace checks, search Chrome or Safari tabs, open supported apps, and use supported macOS controls.
 
-[Phone setup, APK build, Windows host, and wireless mirroring](companion/README.md)
+Omi is a community preview. It does not currently provide Omi accounts, cloud chat sync, or a built-in internet relay. Phone-to-Mac QR pairing is for the same private Wi-Fi. For separate networks, use a private HTTPS or VPN connection such as Tailscale. Remote computer tasks require the Mac to be awake, online, and running Omi.
 
-## Run Omi on your Mac
+## Quick start: macOS
 
-This repository contains the source for the desktop preview. To build it, use a Mac with macOS 14 or later and a compatible installation of **Xcode 16.1 or later**. Open Xcode once to finish installing its components. You’ll also need **Node.js 20.19.4 or later** with npm, **Ruby with Bundler**, and **Python 3.9 or later** for the coding agent.
+### Requirements
 
-**1. Download the source and install dependencies.** From Terminal, run:
+- macOS 14 or later
+- Xcode 16.1 or later, opened once to install its components
+- Node.js 20.19.4 or later and npm
+- Ruby with Bundler
+- Python 3.9 or later for the coding agent
+
+### Build and launch
 
 ```sh
 git clone https://github.com/dhruvmishrath-debug/omi-.git
@@ -33,23 +43,18 @@ cd omi-
 npm ci
 bundle install
 (cd macos && bundle exec pod install)
-```
-
-**2. Start the development server.** Leave this Terminal open so Metro can serve the app.
-
-```sh
 npm start
 ```
 
-**3. Launch Omi.** In a second Terminal, change to the same `omi-` directory and run:
+In a second Terminal window, from the same project directory:
 
 ```sh
 npm run macos -- --scheme Omi-macOS --no-packager
 ```
 
-The first build compiles the native dependencies. If you prefer Xcode, open `macos/Omi.xcworkspace`, select **Omi-macOS → My Mac**, and click **Run**. If Xcode cannot find Node, set `NODE_BINARY` to the absolute path printed by `command -v node` in your local `macos/.xcode.env.local`.
+Or open `macos/Omi.xcworkspace` in Xcode, select **Omi-macOS → My Mac**, and click **Run**. If Xcode cannot find Node, set `NODE_BINARY` in your local `macos/.xcode.env.local` to the path printed by `command -v node`.
 
-To launch without keeping Metro open, build with JavaScript bundled:
+To build and launch with JavaScript bundled:
 
 ```sh
 xcodebuild -workspace macos/Omi.xcworkspace -scheme Omi-macOS \
@@ -57,60 +62,76 @@ xcodebuild -workspace macos/Omi.xcworkspace -scheme Omi-macOS \
 open macos/build/Build/Products/Debug/Omi.app
 ```
 
-In Mini, use the pencil to open the text composer or click the waveform to start and stop dictation. You can also hold **Fn / Globe** and release it to stop. Open the pencil afterward to review and send your draft. For Fn to work while another app is focused, macOS may require you to allow Omi to monitor keyboard events in **System Settings → Privacy & Security**. If macOS also opens its own Fn or Globe action, review that shortcut under **System Settings → Keyboard**.
+## Connect a model
 
-## Connect a model and try a task
+### Local model (no provider API fee)
 
-**Free local option.** Install and open [Ollama for macOS](https://ollama.com/download/mac). Download a model your Mac has enough memory to run. For example:
+Install [Ollama for macOS](https://ollama.com/download/mac), then download a model your Mac can run:
 
 ```sh
 ollama pull qwen2.5-coder:7b
 ```
 
-In Omi, go to **Settings → Models → Find installed local models** and click **Use in Omi** beside the model. Its name will appear in the chat model menu. Local inference uses your Mac’s memory and compute and requires no provider API key.
+In Omi, open **Settings → Models → Find installed local models** and choose **Use in Omi**. Local inference uses your Mac’s memory and compute. Larger models need more memory and may respond more slowly.
 
-**Use a cloud provider.** In **Settings → Models**, click **Add a model provider**, choose a provider, enter its key, then load the available models or enter a model ID your account can use. Click **Add model and save securely**, then **Test**. Select it from the model menu in chat. Omi stores saved provider keys in macOS Keychain. Prompts and relevant project content go to the provider you select, and that provider’s pricing applies. Options include OpenAI, Anthropic (Claude), Gemini, Groq, Grok, OpenRouter and custom OpenAI-compatible endpoints.
+### Hosted model
 
-**Try your first review.** Click **Add workspace**, select a project folder, choose **Plan** in the composer, and ask *“Where does this project start, and which file should I read first?”* Review the response, then switch to **Code** when you want Omi to make a change.
+Open **Settings → Models → Add a model provider**, enter your provider’s API key, load or enter a model ID, then save and test the connection. Omi stores provider keys in macOS Keychain. Prompts and the project context needed for a task are sent to the provider you choose, whose own pricing and data policies apply. Supported choices include OpenAI, Anthropic, Gemini, Groq, Grok, OpenRouter, NVIDIA, OpenCode, Ollama, and compatible endpoints.
 
-| Mode | What it does | Example |
+## Use Ask, Plan, and Code
+
+| Mode | Use it for | Example |
 | --- | --- | --- |
-| Ask | Answers questions and starts common workspace tasks | “Create a file called notes.txt: My first note” |
-| Plan | Uses read-only tools to inspect the selected workspace | “Review the changes and list possible regressions.” |
-| Code | Runs the coding agent in the chosen workspace to edit files or run commands | “Fix the empty-state label and run its test.” |
+| **Ask** | Questions, explanations, and supported desktop actions | “Explain what this error means.” |
+| **Plan** | Inspecting a selected project and proposing steps | “Review this project and list the files involved in startup.” |
+| **Code** | Making changes in the selected workspace with the coding agent | “Fix the empty state and explain the change.” |
 
-## Other things you can do
+Choose a workspace before asking Omi to inspect or edit project files. Code mode may run commands with your user account’s permissions; review Omi’s approval settings and use a workspace you trust.
 
-- **Choose permissions.** The composer offers **Ask for approval**, **Approve for me**, and **Full access**. These control Omi’s prompts for supported actions. Code mode can run shell commands with your user account’s access, so choose a workspace you trust.
-- **Add to a draft.** Use **＋** to choose Ask, Code, or Plan, attach up to six local items, choose a workspace, or open an Omi tool. The attachment strip previews images and lets you remove items before sending. Omi supports text files, CSV, selectable PDF text, folder listings, and images with a compatible model. Work starters prepare requests for the coding agent in your selected workspace.
-- **Switch chats in Mini.** Open **⋯ → New chat** to start fresh, or choose a conversation under **⋯ → Recent chats**.
-- **Get fast answers.** **Settings → Models → Fast answers** uses your selected model for each reply. It is on by default. With at least two connected models, you can turn it off to split analysis into assignments and combine replies. Code mode uses one provider for workspace changes.
-- **Schedule a review.** Open **Automations → New automation**, choose a workspace, enter a prompt, and choose an interval. Omi runs read-only checks while the app is open, saves the latest result, and catches up once after a missed interval.
-- **Use Mac shortcuts.** Dictate a prompt, open a supported app or website, or prepare a FaceTime call and confirm the recipient before dialing. Click the pencil on the floating Mini to chat with the selected model. Mini has its own draft, mode picker and approval controls. Replies appear in Mini and are saved in Omi’s chat history.
-- **Open a WhatsApp chat by name.** Say or type “Open the chat with Alex in WhatsApp.” Sign in to WhatsApp for Mac and allow Omi under **System Settings → Privacy & Security → Accessibility**. Omi searches locally and opens a single matching chat. If more than one chat matches, choose one in WhatsApp or use its full name.
-- **Search WhatsApp and call.** Say “Open WhatsApp and find Suzuki and call”, “Call Suzuki on WhatsApp”, or “Suzuki in WhatsApp voice call” for a voice call, or “… and make a video call” for video. Omi always asks you to confirm first, then searches WhatsApp and starts the call only if exactly one chat matches and its call button can be verified; if several chats match, none matches, or the button cannot be identified, no call is placed. A name without WhatsApp is not treated as a FaceTime recipient — `Call …` for FaceTime still needs a phone number or email.
-- **Send a WhatsApp message.** Ask `Send "Hi!" to Alex Rivera in WhatsApp` with an exact chat name and confirm the recipient and text in Omi. If you use a number, it must match a chat that WhatsApp lets Omi verify. Use `Draft "Hi!" to +1 202 555 0123 on WhatsApp` to open a draft by number.
-- **Control a Mac app.** Try `In Calculator, click "7"` or `In TextEdit, type "Hello"`. Omi activates a uniquely named accessibility control or types into the app’s focused editable field. For a sequence, try `In TextEdit, click "New Document" then type "Hello"` when the named button is available. macOS manages Omi’s access in **Privacy & Security → Accessibility**.
-- **Open local items and search the web.** Try “Open Downloads,” “Reveal file README.md in Finder,” or “Search the web for Swift tutorials.” Relative file paths use the selected workspace. Try “Open app” followed by the name of an installed app.
-- **Use Chrome or Safari.** Try “Open apple.com in Safari,” “Search Chrome for Swift tutorials,” “New tab in Safari,” or “Next tab in Chrome.” In **Settings → Browser**, choose the preferred browser for requests that leave it unspecified and check each browser’s tab connection. macOS manages tab access under **Privacy & Security → Automation**.
-- **Use the terminal agent directly.** Run `./agent/myagent doctor` to check your setup. See the [agent guide](agent/README.md) for terminal commands, providers and permission modes.
+## Use Omi Companion
 
-## How it works
+The Expo app runs on Android and iOS. Install it from source or use Expo Go for development. The phone companion can read the paired computer’s chats, send prompts to its model, and optionally show the Mac screen and cursor controls.
 
-The React Native and TypeScript interface collects the request, selected model, workspace and mode. Ask sends recent chat context to the model. For workspace Plan and Code requests, a Swift bridge starts the bundled Python agent with the selected provider. The agent gives tool results back to the model until it has an answer or reaches its step limit. You can also select an installed OpenCode CLI as an alternative backend.
+1. Follow the [phone and companion guide](companion/README.md) to install dependencies and start the app.
+2. On the Mac, open **Omi → Settings → General → Pair a phone → Show QR**.
+3. On the phone, open Omi Companion and scan the QR. Keep both devices on the same private Wi-Fi for local pairing.
 
-| Where to look | What you’ll find |
+The guide also covers APK builds, Windows host preview, private HTTPS pairing, and Android screen mirroring. These are separate setup paths; Omi does not yet relay phone commands through a hosted Omi cloud service.
+
+## Privacy and permissions
+
+- Model provider API keys are stored in macOS Keychain and are not included in history exports.
+- Chat history is stored on the computer. The companion host keeps a separate local history that the Mac app can display.
+- Screen sharing and computer input are optional. Enable them only when needed and grant macOS Screen Recording or Accessibility access when prompted.
+- Browser and app control depend on macOS Automation and Accessibility permissions.
+- Hosted model providers receive the prompts and context needed to answer your request. Review the provider’s privacy and billing terms.
+
+## Omi skills and playbooks
+
+This repository includes reusable Markdown playbooks for common Omi tasks. Start at [`skills/README.md`](skills/README.md) to browse project discovery, bug fixing, UI work, code review, verification, documentation, and release preparation. They are reference instructions for Omi and contributors; they do not add automatic skill loading to the app.
+
+## Project map
+
+| Path | Contents |
 | --- | --- |
-| [App.tsx](App.tsx) | Chat, model setup, permissions and scheduled checks |
-| [models.ts](models.ts) | Model discovery, provider requests, chat context and saved settings |
-| [macos/](macos/) | Xcode project and Swift integrations for windows, speech, Keychain and app launches |
-| [agent/](agent/) | Python workspace agent, terminal entry point and tests |
-| [companion/](companion/) | Expo app, local pairing, history sync, and screen control |
-| [__tests__/](__tests__/) | App and provider tests |
-| [promo/omi-explainer/](promo/omi-explainer/) | Demo video, transcript, subtitles and rendering source |
+| [`App.tsx`](App.tsx) | macOS chat, settings, models, permissions, and desktop Mini |
+| [`models.ts`](models.ts) | Model providers, requests, and secure preferences |
+| [`macos/`](macos/) | Xcode project and Swift integrations |
+| [`agent/`](agent/) | Local terminal coding agent and its guide |
+| [`companion/`](companion/) | Expo companion, local host, pairing, and screen controls |
+| [`skills/`](skills/) | Reusable Markdown task playbooks |
+| [`__tests__/`](__tests__/) | App and model tests |
+| [`promo/omi-explainer/`](promo/omi-explainer/) | Demo video, transcript, subtitles, and source |
 
-## Contribute
+## Contributing
 
-Have a fix or an idea? Open an [issue](https://github.com/dhruvmishrath-debug/omi-/issues) to discuss it, or submit a pull request against `main` for maintainer review. The [contribution guide](CONTRIBUTING.md) explains repository access, branches, checks and how to request a review.
+Bug reports and focused improvements are welcome. Before opening a pull request, read [`CONTRIBUTING.md`](CONTRIBUTING.md), describe the change, and include the checks you ran. Keep credentials, local configuration, and generated build files out of commits.
 
-Omi is licensed under the [Apache License 2.0](LICENSE).
+- [Browse open issues](https://github.com/dhruvmishrath-debug/omi-/issues)
+- [Request a feature](https://github.com/dhruvmishrath-debug/omi-/issues/new)
+- [View the contribution guide](CONTRIBUTING.md)
+- [Star Omi on GitHub](https://github.com/dhruvmishrath-debug/omi-/stargazers)
+
+## License
+
+Omi is released under the [Apache License 2.0](LICENSE).
