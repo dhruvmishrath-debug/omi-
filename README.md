@@ -18,6 +18,7 @@ If Omi is useful to you, [give the repository a star](https://github.com/dhruvmi
 - **Ask** a connected model questions and continue conversations in named chats.
 - **Plan** work by having the coding agent inspect a selected project without editing it.
 - **Code** in a selected workspace with a local terminal agent or a supported coding CLI.
+- **Build and debug projects:** use the workspace Files tab to preview text/code, the Terminal tab to run approved build or test commands, and the Browser tab to open a local development URL in Chrome or Safari.
 - **Choose a model:** run a local Ollama model, or connect a provider using your own API key.
 - **Use the desktop Mini:** dictate or type, switch chats, and review replies in a floating window.
 - **Work from your phone:** pair the Android or iOS companion to view chat history, send prompts to the Mac, and optionally use the Mac screen and cursor.
@@ -87,6 +88,8 @@ Open **Settings → Models → Add a model provider**, enter your provider’s A
 | **Code** | Making changes in the selected workspace with the coding agent | “Fix the empty state and explain the change.” |
 
 Choose a workspace before asking Omi to inspect or edit project files. Code mode may run commands with your user account’s permissions; review Omi’s approval settings and use a workspace you trust.
+
+The **Files** panel previews text files in the selected workspace. The **Terminal** panel runs a command from that folder and asks for approval before execution; a command can still access other files on your Mac. For a website, start its development server in Terminal and enter its local URL in **Browser** to preview it in Chrome or Safari.
 
 ## Use Omi Companion
 

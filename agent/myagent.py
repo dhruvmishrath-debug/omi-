@@ -256,7 +256,9 @@ class Workspace:
         return self.run(["git", "--no-pager", *git[name]])
 
     def run(self, command, shell=False):
-        result = subprocess.run(command, cwd=self.root, shell=shell, capture_output=True, text=True, timeout=60)
+        # Frontend builds and package installation often take longer than a
+        # minute. Keep a finite limit so a stalled command cannot hang Omi.
+        result = subprocess.run(command, cwd=self.root, shell=shell, capture_output=True, text=True, timeout=240)
         return f"Exit {result.returncode}\n{(result.stdout + result.stderr)[-20000:]}"
 
 def agent(config, workspace, messages, prompt, emit=print):

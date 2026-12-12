@@ -702,6 +702,119 @@ class OmiSecureStore: NSObject {
     }
   }
 
+  @objc(listWorkspaceFiles:relativePath:resolver:rejecter:)
+  func listWorkspaceFiles(_ workspace: String, relativePath: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        let directory = try Self.workspaceFileURL(workspace, relativePath: relativePath)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+          throw NSError(domain: "OmiWorkspace", code: 1, userInfo: [NSLocalizedDescriptionKey: "That workspace folder no longer exists."])
+        }
+        let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey], options: .skipsHiddenFiles)
+          .filter { url in
+            let name = url.lastPathComponent
+            guard ![".git", "node_modules", "Pods", "build", "dist", ".next", ".expo", ".venv", "venv"].contains(name) else { return false }
+            let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey])
+            return values?.isSymbolicLink != true
+          }
+          .sorted { left, right in
+            let leftDirectory = (try? left.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            let rightDirectory = (try? right.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            if leftDirectory != rightDirectory { return leftDirectory }
+            return left.lastPathComponent.localizedStandardCompare(right.lastPathComponent) == .orderedAscending
+          }
+        resolve(urls.prefix(300).map { url -> [String: Any] in
+          let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+          let path = relativePath.isEmpty ? url.lastPathComponent : "\(relativePath)/\(url.lastPathComponent)"
+          return ["name": url.lastPathComponent, "path": path, "isDirectory": values?.isDirectory ?? false, "size": values?.fileSize ?? 0]
+        })
+      } catch {
+        reject("workspace_list", "Could not read this workspace folder. \(error.localizedDescription)", error)
+      }
+    }
+  }
+
+  @objc(readWorkspaceFile:relativePath:resolver:rejecter:)
+  func readWorkspaceFile(_ workspace: String, relativePath: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        let file = try Self.workspaceFileURL(workspace, relativePath: relativePath)
+        let values = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true else { throw NSError(domain: "OmiWorkspace", code: 2, userInfo: [NSLocalizedDescriptionKey: "Choose a file to preview."]) }
+        guard (values.fileSize ?? 0) <= 512_000 else { throw NSError(domain: "OmiWorkspace", code: 3, userInfo: [NSLocalizedDescriptionKey: "This file is over 500 KB. Open it in your editor to inspect it."]) }
+        let content = try String(contentsOf: file, encoding: .utf8)
+        resolve(content)
+      } catch {
+        reject("workspace_read", "Could not preview this file. \(error.localizedDescription)", error)
+      }
+    }
+  }
+
+  @objc(runWorkspaceCommand:command:resolver:rejecter:)
+  func runWorkspaceCommand(_ workspace: String, command: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, command.utf8.count <= 5_000 else {
+      reject("workspace_command", "Enter a terminal command up to 5 KB.", nil)
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        let root = try Self.workspaceFileURL(workspace, relativePath: "")
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+          throw NSError(domain: "OmiWorkspace", code: 4, userInfo: [NSLocalizedDescriptionKey: "Choose an existing workspace folder."])
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-lc", command]
+        process.currentDirectoryURL = root
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        process.environment = environment
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.standardInput = FileHandle.nullDevice
+        let outputBox = OmiWorkspaceCommandOutputBox()
+        let outputRead = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async {
+          outputBox.data = pipe.fileHandleForReading.readDataToEndOfFile()
+          outputRead.signal()
+        }
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
+        try process.run()
+        let timedOut = finished.wait(timeout: .now() + 180) == .timedOut
+        if timedOut {
+          process.terminate()
+          _ = finished.wait(timeout: .now() + 3)
+        }
+        _ = outputRead.wait(timeout: .now() + 5)
+        let captured = outputBox.data
+        let text = String(data: captured.suffix(80_000), encoding: .utf8) ?? "Command output was not valid UTF-8."
+        resolve(["exitCode": process.terminationStatus, "timedOut": timedOut, "output": text])
+      } catch {
+        reject("workspace_command", "Could not run the terminal command. \(error.localizedDescription)", error)
+      }
+    }
+  }
+
+  private static func workspaceFileURL(_ workspace: String, relativePath: String) throws -> URL {
+    guard workspace.hasPrefix("/"), !workspace.contains("\0"), !relativePath.hasPrefix("/"), !relativePath.contains("\0") else {
+      throw NSError(domain: "OmiWorkspace", code: 5, userInfo: [NSLocalizedDescriptionKey: "Invalid workspace path."])
+    }
+    let root = URL(fileURLWithPath: workspace, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+    let components = relativePath.split(separator: "/").map(String.init)
+    guard !components.contains(where: { $0 == ".." || $0 == ".git" || $0 == ".env" || $0.hasPrefix(".env.") || $0 == ".aws" || $0 == ".ssh" || $0 == ".gnupg" || $0 == ".codex" }) else {
+      throw NSError(domain: "OmiWorkspace", code: 6, userInfo: [NSLocalizedDescriptionKey: "That file is protected or outside the workspace."])
+    }
+    let candidate = components.reduce(root) { $0.appendingPathComponent($1) }.resolvingSymlinksInPath().standardizedFileURL
+    guard candidate.path == root.path || candidate.path.hasPrefix(root.path.hasSuffix("/") ? root.path : root.path + "/") else {
+      throw NSError(domain: "OmiWorkspace", code: 6, userInfo: [NSLocalizedDescriptionKey: "That file is outside the selected workspace."])
+    }
+    return candidate
+  }
+
   @objc(readAttachments:resolver:rejecter:)
   func readAttachments(_ items: [String], resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     let urls = items.prefix(6).map { URL(fileURLWithPath: $0) }
@@ -1360,5 +1473,9 @@ private struct AccessibleApp {
 /// Carries stderr bytes from the concurrent drain queue back to the caller.
 /// Only read after the drain semaphore signals (or times out at process exit).
 private final class OmiMyAgentErrorBox: @unchecked Sendable {
+  var data = Data()
+}
+
+private final class OmiWorkspaceCommandOutputBox: @unchecked Sendable {
   var data = Data()
 }

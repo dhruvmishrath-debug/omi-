@@ -24,7 +24,7 @@ import { COLORS } from './companion/omiTheme';
 type Message = ChatTurn;
 type PhoneActivity = { screen: string; title: string | null; draft: string; query: string };
 type Screen = 'home' | 'history' | 'library' | 'images' | 'automations' | 'settings';
-type Panel = 'Chat' | 'Activity' | 'Files' | 'Terminal';
+type Panel = 'Chat' | 'Activity' | 'Files' | 'Terminal' | 'Browser';
 type ComputerAccessMode = 'ask-every-time' | 'ask-sensitive' | 'full-access';
 type BrowserTabAction = 'new' | 'next' | 'previous' | 'count';
 type BrowserPreference = 'system' | 'Google Chrome' | 'Safari';
@@ -927,6 +927,15 @@ function App() {
     setWorkspaces(next); await saveWorkspaces(next);
   };
 
+  const runWorkspaceCommand = async (command: string) => {
+    if (!activeWorkspace) throw new Error('Choose a workspace before running a command.');
+    await approveProviderAction('Run this terminal command?', `Run this shell command in ${activeWorkspace}? Commands can also access files outside the workspace.\n\n${command}`, true);
+    const run = NativeModules.OmiSecureStore?.runWorkspaceCommand;
+    if (!run) throw new Error('The integrated terminal requires the updated Omi macOS app. Rebuild and reopen Omi.');
+    const result = await run(activeWorkspace, command) as { exitCode: number; timedOut: boolean; output: string };
+    return `${result.timedOut ? 'Timed out after 180 seconds' : `Exit code ${result.exitCode}`}${result.output ? `\n\n${result.output}` : ''}`;
+  };
+
   const setAccess = (value: ComputerAccessMode, mini = false) => {
     const apply = () => { setComputerAccessMode(value); savePreference('computerAccessMode', value); };
     if (value === 'full-access' && value !== computerAccessMode) {
@@ -1262,7 +1271,7 @@ function App() {
         ) : (
           <View style={styles.content}>
             <View style={styles.contentTabs}>
-              {(['Chat', 'Activity', 'Files', 'Terminal'] as Panel[]).map(item => (
+              {(['Chat', 'Activity', 'Files', 'Terminal', 'Browser'] as Panel[]).map(item => (
                 <Pressable key={item} style={[styles.contentTab, panel === item && styles.contentTabActive]} onPress={() => setPanel(item)}>
                   <Text style={[styles.contentTabText, panel === item && styles.contentTabTextActive]}>{item}</Text>
                 </Pressable>
@@ -1280,8 +1289,8 @@ function App() {
                     <Text style={styles.welcomeTitle}>What are we working on?</Text>
                     <Text style={styles.welcomeCopy}>Ask Omi to help with a task, explore your project, or make a plan.</Text>
                     <View style={styles.suggestionRow}>
-                      <Suggestion title="Plan a task" detail="Break down your next project" symbol="☷" onPress={() => setDraft('Help me plan my next project')} />
-                      <Suggestion title="Explore code" detail="Understand this workspace" symbol="⌘" onPress={() => setDraft('Help me understand this workspace')} />
+                      <Suggestion title="Plan a task" detail="Break down your next project" symbol="☷" onPress={() => { setMode('Plan'); setDraft('Help me plan my next project'); }} />
+                      <Suggestion title="Explore code" detail="Build, debug, or make a website" symbol="⌘" onPress={() => startWork('Inspect this workspace, explain how to run it, and help me build or debug it.')} />
                     </View>
                   </View>
                 ) : (
@@ -1346,7 +1355,13 @@ function App() {
                 <Text style={styles.disclaimer}>Omi can make mistakes. Review important changes before applying them.</Text>
               </View>
             ) : (
-              <PanelScreen panel={panel} />
+              <PanelScreen
+                panel={panel}
+                workspace={activeWorkspace}
+                onChooseWorkspace={pickWorkspace}
+                onRunCommand={runWorkspaceCommand}
+                onOpenUrl={(url, browser) => openComputerTarget({ target: browser, url })}
+              />
             )}
           </View>
         )}
@@ -1608,14 +1623,122 @@ function AccessChoices({ value, onChange }: { value: ComputerAccessMode; onChang
   </View>;
 }
 
-function PanelScreen({ panel }: { panel: Panel }) {
+type WorkspaceEntry = { name: string; path: string; isDirectory: boolean; size: number };
+
+function PanelScreen({ panel, workspace, onChooseWorkspace, onRunCommand, onOpenUrl }: {
+  panel: Panel; workspace: string; onChooseWorkspace: () => void;
+  onRunCommand: (command: string) => Promise<string>; onOpenUrl: (url: string, browser: 'Google Chrome' | 'Safari') => Promise<string>;
+}) {
+  if (panel === 'Files') return <WorkspaceFilesPanel workspace={workspace} onChooseWorkspace={onChooseWorkspace} />;
+  if (panel === 'Terminal') return <WorkspaceTerminalPanel workspace={workspace} onChooseWorkspace={onChooseWorkspace} onRunCommand={onRunCommand} />;
+  if (panel === 'Browser') return <BrowserPreviewPanel onOpenUrl={onOpenUrl} />;
   const config: Record<Exclude<Panel, 'Chat'>, { icon: string; title: string; copy: string }> = {
     Activity: { icon: '◷', title: 'Activity will appear here', copy: 'Omi’s work sessions, approvals, and updates will be collected in this view.' },
     Files: { icon: '▤', title: 'Workspace files', copy: 'Choose a local project folder to browse its files with Omi.' },
-    Terminal: { icon: '>_', title: 'Terminal', copy: 'A project terminal will be available after you connect a workspace.' },
+    Terminal: { icon: '>_', title: 'Terminal', copy: 'Run a command in the selected project folder.' },
+    Browser: { icon: '◎', title: 'Browser preview', copy: 'Preview a local development server in Chrome or Safari.' },
   };
   const item = config[panel as Exclude<Panel, 'Chat'>];
   return <View style={styles.emptyPanel}><Text style={styles.emptyPanelIcon}>{item.icon}</Text><Text style={styles.emptyPanelTitle}>{item.title}</Text><Text style={styles.emptyPanelCopy}>{item.copy}</Text></View>;
+}
+
+function WorkspaceFilesPanel({ workspace, onChooseWorkspace }: { workspace: string; onChooseWorkspace: () => void }) {
+  const [relativePath, setRelativePath] = useState('');
+  const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
+  const [selected, setSelected] = useState<{ name: string; content: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    setSelected(null);
+    setRelativePath('');
+  }, [workspace]);
+  useEffect(() => {
+    if (!workspace) { setEntries([]); return; }
+    let active = true;
+    setLoading(true); setError('');
+    NativeModules.OmiSecureStore?.listWorkspaceFiles?.(workspace, relativePath)
+      .then((items: WorkspaceEntry[]) => { if (active) setEntries(items); })
+      .catch((failure: Error) => { if (active) setError(failure.message || 'Could not load this folder.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [workspace, relativePath]);
+  const openEntry = async (entry: WorkspaceEntry) => {
+    if (entry.isDirectory) { setRelativePath(entry.path); setSelected(null); return; }
+    setLoading(true); setError('');
+    try {
+      const content = await NativeModules.OmiSecureStore?.readWorkspaceFile?.(workspace, entry.path);
+      if (typeof content !== 'string') throw new Error('This file could not be previewed.');
+      setSelected({ name: entry.path, content });
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not preview this file.'); }
+    finally { setLoading(false); }
+  };
+  if (!workspace) return <View style={styles.panelEmpty}><Text style={styles.panelTitle}>Choose a workspace</Text><Text style={styles.panelCopy}>Omi will show project files here. Hidden folders, dependencies, and build output are left out of the list.</Text><Pressable accessibilityRole="button" style={styles.panelButton} onPress={onChooseWorkspace}><Text style={styles.panelButtonText}>Choose folder…</Text></Pressable></View>;
+  return <View style={styles.workspacePanel}>
+    <View style={styles.panelToolbar}>
+      <Text numberOfLines={1} style={styles.panelPath}>{workspace.split('/').filter(Boolean).pop()}{relativePath ? ` / ${relativePath}` : ''}</Text>
+      {relativePath ? <Pressable accessibilityRole="button" onPress={() => setRelativePath(relativePath.split('/').slice(0, -1).join('/'))}><Text style={styles.panelToolbarAction}>Up a folder</Text></Pressable> : null}
+      {selected ? <Pressable accessibilityRole="button" onPress={() => setSelected(null)}><Text style={styles.panelToolbarAction}>File list</Text></Pressable> : null}
+    </View>
+    {loading && <View style={styles.panelStatus}><ActivityIndicator size="small" color={COLORS.accent} /><Text style={styles.panelCopy}>Loading…</Text></View>}
+    {!!error && <Text accessibilityLiveRegion="polite" style={styles.panelError}>{error}</Text>}
+    {selected ? <ScrollView style={styles.filePreview} contentContainerStyle={styles.filePreviewContent}>
+      <Text selectable style={styles.filePreviewName}>{selected.name}</Text>
+      <Text selectable style={styles.filePreviewText}>{selected.content}</Text>
+    </ScrollView> : <ScrollView style={styles.fileList} contentContainerStyle={styles.fileListContent}>
+      {entries.map(entry => <Pressable key={entry.path} accessibilityRole="button" onPress={() => { void openEntry(entry); }} style={({ pressed }) => [styles.fileRow, pressed && styles.pressed]}>
+        <Text style={styles.fileIcon}>{entry.isDirectory ? '▸' : '·'}</Text>
+        <Text numberOfLines={1} style={styles.fileName}>{entry.name}</Text>
+        {!entry.isDirectory && <Text style={styles.fileSize}>{entry.size > 0 ? `${Math.ceil(entry.size / 1024)} KB` : ''}</Text>}
+      </Pressable>)}
+      {!entries.length && !loading && <Text style={styles.panelCopy}>This folder is empty.</Text>}
+    </ScrollView>}
+  </View>;
+}
+
+function WorkspaceTerminalPanel({ workspace, onChooseWorkspace, onRunCommand }: {
+  workspace: string; onChooseWorkspace: () => void; onRunCommand: (command: string) => Promise<string>;
+}) {
+  const [command, setCommand] = useState('');
+  const [output, setOutput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    const value = command.trim();
+    if (!value || busy) return;
+    setBusy(true); setOutput(`$ ${value}\nRunning…`);
+    try { setOutput(`$ ${value}\n${await onRunCommand(value)}`); }
+    catch (failure) { setOutput(`$ ${value}\n${failure instanceof Error ? failure.message : 'Command failed.'}`); }
+    finally { setBusy(false); }
+  };
+  if (!workspace) return <View style={styles.panelEmpty}><Text style={styles.panelTitle}>Choose a workspace</Text><Text style={styles.panelCopy}>Commands will run with this project as the working directory. Omi asks before running each command.</Text><Pressable accessibilityRole="button" style={styles.panelButton} onPress={onChooseWorkspace}><Text style={styles.panelButtonText}>Choose folder…</Text></Pressable></View>;
+  return <View style={styles.workspacePanel}>
+    <View style={styles.panelToolbar}><Text numberOfLines={1} style={styles.panelPath}>{workspace}</Text><Text style={styles.panelCopy}>zsh · approval required</Text></View>
+    <ScrollView style={styles.terminalOutput} contentContainerStyle={styles.terminalOutputContent}><Text selectable style={styles.terminalText}>{output || 'Build, run, and debug commands in this workspace. For example: npm run build'}</Text></ScrollView>
+    <View style={styles.terminalInputRow}>
+      <TextInput accessibilityLabel="Terminal command" value={command} onChangeText={setCommand} onSubmitEditing={() => { void run(); }} returnKeyType="go" autoCapitalize="none" autoCorrect={false} placeholder="Enter a command…" placeholderTextColor={COLORS.secondary} style={styles.terminalInput} />
+      <Pressable accessibilityRole="button" accessibilityLabel="Run terminal command" disabled={busy || !command.trim()} onPress={() => { void run(); }} style={[styles.panelButton, (busy || !command.trim()) && styles.panelButtonDisabled]}><Text style={styles.panelButtonText}>{busy ? 'Running…' : 'Run'}</Text></Pressable>
+    </View>
+  </View>;
+}
+
+function BrowserPreviewPanel({ onOpenUrl }: { onOpenUrl: (url: string, browser: 'Google Chrome' | 'Safari') => Promise<string> }) {
+  const [url, setUrl] = useState('http://localhost:3000');
+  const [browser, setBrowser] = useState<'Google Chrome' | 'Safari'>('Google Chrome');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const open = async () => {
+    const value = url.trim();
+    if (!/^https?:\/\//i.test(value)) { setNotice('Enter a full http:// or https:// address.'); return; }
+    setBusy(true); setNotice('Opening preview…');
+    try { setNotice(await onOpenUrl(value, browser)); }
+    catch (failure) { setNotice(failure instanceof Error ? failure.message : 'Could not open the preview.'); }
+    finally { setBusy(false); }
+  };
+  return <View style={styles.browserPanel}>
+    <View style={styles.browserPanelHero}><Text style={styles.panelTitle}>Preview your project</Text><Text style={styles.panelCopy}>Start the project’s development server in Terminal, then open its local URL here. Preview opens in your chosen browser on this Mac.</Text></View>
+    <TextInput accessibilityLabel="Preview address" value={url} onChangeText={setUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" onSubmitEditing={() => { void open(); }} placeholder="http://localhost:3000" placeholderTextColor={COLORS.secondary} style={styles.browserUrlInput} />
+    <View style={styles.browserChoiceRow}>{(['Google Chrome', 'Safari'] as const).map(item => <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: browser === item }} onPress={() => setBrowser(item)} style={[styles.browserChoice, browser === item && styles.browserChoiceActive]}><Text style={[styles.browserChoiceText, browser === item && styles.browserChoiceTextActive]}>{item}</Text></Pressable>)}<Pressable accessibilityRole="button" disabled={busy} onPress={() => { void open(); }} style={[styles.panelButton, busy && styles.panelButtonDisabled]}><Text style={styles.panelButtonText}>{busy ? 'Opening…' : 'Open preview'}</Text></Pressable></View>
+    {!!notice && <Text accessibilityLiveRegion="polite" style={styles.panelNotice}>{notice}</Text>}
+  </View>;
 }
 
 function AutomationScreen({ automations, workspaces, hasProvider, onCreate, onToggle, onDelete, onRunNow, onAddWorkspace, onAddProvider }: {
@@ -2690,6 +2813,42 @@ const styles = StyleSheet.create({
   emptyPanelIcon: { color: '#A8896D', fontSize: 24, marginBottom: 12 },
   emptyPanelTitle: { color: '#E5E5E5', fontSize: 16, fontWeight: '600' },
   emptyPanelCopy: { color: '#8A8A8A', fontSize: 11, marginTop: 7, maxWidth: 360, textAlign: 'center', lineHeight: 17 },
+  panelEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30 },
+  panelTitle: { color: '#E7E7E7', fontSize: 16, fontWeight: '700' },
+  panelCopy: { color: '#929292', fontSize: 11, lineHeight: 17, marginTop: 6 },
+  panelButton: { minHeight: 34, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 7, backgroundColor: '#44372C', borderWidth: 1, borderColor: '#71583F' },
+  panelButtonText: { color: '#F0C08E', fontSize: 11, fontWeight: '700' },
+  panelButtonDisabled: { opacity: 0.5 },
+  workspacePanel: { flex: 1, minHeight: 0, padding: 12 },
+  panelToolbar: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: '#333333' },
+  panelPath: { flex: 1, minWidth: 0, color: '#C8C8C8', fontSize: 10, fontWeight: '600' },
+  panelToolbarAction: { color: COLORS.accent, fontSize: 10, fontWeight: '600', paddingVertical: 8 },
+  panelStatus: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10 },
+  panelError: { color: '#F2ABAA', fontSize: 10, paddingHorizontal: 8, paddingVertical: 6 },
+  fileList: { flex: 1 },
+  fileListContent: { paddingVertical: 6 },
+  fileRow: { minHeight: 31, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, borderRadius: 5 },
+  fileIcon: { width: 17, color: COLORS.accent, textAlign: 'center', fontSize: 14 },
+  fileName: { flex: 1, color: '#DADADA', fontSize: 11 },
+  fileSize: { color: '#777777', fontSize: 9 },
+  filePreview: { flex: 1, marginTop: 8, backgroundColor: '#1B1B1B', borderRadius: 7 },
+  filePreviewContent: { padding: 12 },
+  filePreviewName: { color: COLORS.accent, fontSize: 10, fontWeight: '700', marginBottom: 10 },
+  filePreviewText: { color: '#D2D2D2', fontFamily: 'Menlo', fontSize: 10, lineHeight: 15 },
+  terminalOutput: { flex: 1, marginTop: 8, marginBottom: 8, backgroundColor: '#161616', borderRadius: 7 },
+  terminalOutputContent: { padding: 12 },
+  terminalText: { color: '#D8D8D8', fontFamily: 'Menlo', fontSize: 10, lineHeight: 15 },
+  terminalInputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  terminalInput: { flex: 1, minHeight: 38, maxHeight: 95, borderWidth: 1, borderColor: '#3B3B3B', backgroundColor: '#222222', borderRadius: 7, paddingHorizontal: 10, paddingVertical: 9, color: '#EEEEEE', fontFamily: 'Menlo', fontSize: 10 },
+  browserPanel: { flex: 1, padding: 22, alignItems: 'center', justifyContent: 'center' },
+  browserPanelHero: { width: '100%', maxWidth: 600, marginBottom: 18 },
+  browserUrlInput: { width: '100%', maxWidth: 600, minHeight: 42, borderWidth: 1, borderColor: '#3B3B3B', backgroundColor: '#222222', borderRadius: 7, paddingHorizontal: 12, paddingVertical: 10, color: '#EEEEEE', fontSize: 12 },
+  browserChoiceRow: { width: '100%', maxWidth: 600, flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 9 },
+  browserChoice: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 7, backgroundColor: '#222222', borderWidth: 1, borderColor: '#3B3B3B' },
+  browserChoiceActive: { backgroundColor: '#382F27', borderColor: '#71583F' },
+  browserChoiceText: { color: '#BDBDBD', fontSize: 10 },
+  browserChoiceTextActive: { color: '#F0C08E', fontWeight: '700' },
+  panelNotice: { width: '100%', maxWidth: 600, color: '#BDBDBD', fontSize: 10, marginTop: 12 },
   menuScrim: { ...StyleSheet.absoluteFillObject, top: 47, zIndex: 8 },
   composerMenuScrim: { ...StyleSheet.absoluteFillObject, zIndex: 8 },
   floatingMenu: { position: 'absolute', zIndex: 9, left: 0, bottom: '100%', width: 295, maxWidth: '100%', borderRadius: 10, borderWidth: 1, borderColor: '#505050', backgroundColor: '#282828', padding: 5, shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },
