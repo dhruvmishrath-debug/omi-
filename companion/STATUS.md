@@ -1,15 +1,16 @@
 # Omi Companion status
 
-| Feature | Status | What was verified or what remains |
+| Feature | Status | What is verified or remains |
 | --- | --- | --- |
-| iOS React Native app | Simulator preview | Built and launched with a bundled JavaScript app. Saw the pairing screen on the iPhone simulator. A physical iPhone build requires signing and a device. |
-| Android React Native app | JavaScript bundle built | Google’s SDK manager stopped at the Android SDK license. The Platform, Build-Tools and NDK are still absent, so there is no APK yet. ADB found no authorized handset. |
-| Pairing and saved chats | Preview verified | The Mac host returned 34 native Omi chats to an authenticated API request. A React Native test exercised pairing, loading a chat and sending a follow-up. The preview uses a host pairing key and has no shared account service. |
-| Chat from the phone | Host verified | The host fetched a live response from Omi Local v1 and persisted it. Follow-ups are visible from the companion and browser desktop. They do not sync back into the native Mac chat window. |
-| Computer screen and cursor | Preview implemented | Captured the Mac’s primary display with a cursor overlay. Tests confirm that access requires pairing and that screen and input endpoints are off by default. Live clicking, scrolling and typing from a physical phone remain unverified. |
-| Android screen on Mac | Launcher ready | Verified scrcpy starts and the launcher detects missing ADB devices. Live mirroring requires an authorized Android phone or booted emulator. |
-| Windows | Desktop browser preview | Added a Windows host launcher and served the desktop preview locally. Windows execution and screen control still need a Windows PC. A native Windows installer is pending. |
+| Mac Omi app | Built and opened | The macOS Xcode Debug build succeeds. Settings visibly show phone typing/search sharing, screen sharing, QR pairing, and Android wireless mirroring controls. |
+| Android companion | Release APK built, installed, launched | The Expo standalone APK built successfully and installed on a Samsung SM-M176B. Android reported the app process running after launch. The current device connection is USB ADB, so Wi-Fi pairing and the on-screen keyboard layout were not visually verified on the handset. |
+| iOS companion | Simulator build available | React Native app supports iOS and Android. A physical iPhone build requires signing and a device. |
+| Chat and history | Local host integration implemented | The phone companion can load chats and send prompts through the paired host. Pairing uses a local key; there is no cloud account or cross-network sync service. |
+| Live typing and searches | Implemented; native UI path visible | The Mac has a setting to share phone drafts and searches and a Phone activity area. A real Wi-Fi paired draft/search exchange has not been verified in this run. |
+| Mac screen and cursor | Implemented; opt-in | The host can expose primary-screen capture and pointer/keyboard actions when started with `--screen` and macOS permissions are granted. The setting is off by default. Live phone-to-Mac control was not verified in this run. |
+| Android screen on Mac | Wireless-debug UI implemented | The Mac settings accept Android Wireless debugging pairing and connection addresses and open scrcpy. This run did not complete a wireless pairing; the phone was available over USB ADB. |
+| Windows | Browser desktop preview | The Windows launcher and browser preview are present. This is not a native Windows desktop application, and Windows screen control still needs testing on a Windows machine. |
 
-The preview runs locally and supports Ollama. The phone can chat with that model and use manual desktop controls. Autonomous screen-driven work is pending.
+The companion can use a locally hosted Ollama model. Screen capture and desktop input require explicit local permissions. The Mac host and phone must be paired on the same trusted network for QR pairing; this project does not provide user accounts or cloud chat synchronization.
 
-Verification completed with 47 React Native tests, three companion host tests, TypeScript checking, and macOS and iOS simulator builds.
+Latest verification: macOS Debug build succeeded; Expo TypeScript check passed; Android release APK installed and launched on the Samsung; companion host unit tests passed (8 tests, 3 skipped). React Native Jest passed: 47 tests across 3 suites.
