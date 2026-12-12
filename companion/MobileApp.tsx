@@ -48,7 +48,11 @@ async function request<T>(connection: Pick<Connection, 'url' | 'key' | 'wireless
     if (!response.ok) throw new Error(result.error || 'The computer rejected the request.');
     return result as T;
   } catch (error) {
-    if (controller.signal.aborted) throw new Error('The computer didn’t respond in time.');
+    if (controller.signal.aborted) {
+      throw new Error(path === '/api/status'
+        ? 'No response from Omi on your Mac. Keep Omi open with a fresh “Pair a phone” QR, and connect both devices to the same Wi-Fi. QR pairing does not work over mobile data or across the internet yet.'
+        : 'The computer didn’t respond in time. Check that Omi is still open on your Mac and both devices are on the same Wi-Fi.');
+    }
     if (error instanceof TypeError) throw new Error('Couldn’t reach Omi. Check the host address and connection.');
     throw error;
   } finally {
@@ -306,7 +310,7 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
             <Image source={mascot} style={styles.hero} />
             <Text style={styles.welcomeTitle}>Pair this phone</Text>
             {wirelessConnect && <View style={styles.pair}>
-              <Text style={styles.subtitle}>Join the same Wi-Fi as your computer. On your Mac, open Omi → Settings → General → Pair a phone.</Text>
+              <Text style={styles.subtitle}>On your Mac, open Omi → Settings → General → Pair a phone and show a fresh QR. Keep Omi open while pairing. Both devices must be on the same Wi-Fi; this QR connection does not work over mobile data or across the internet yet.</Text>
               {PairingScanner && <Button label="Scan pairing QR" primary disabled={busy} onPress={() => setScanning(true)} />}
               <TextInput style={styles.field} value={code} onChangeText={setCode} maxLength={120} secureTextEntry
                 autoCapitalize="none" autoCorrect={false} accessibilityLabel="Wireless pairing code"
