@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -55,6 +56,8 @@ SPECS = {
     "git_log": ("Show recent commits", {}),
 }
 READ_ONLY = {"list_directory", "read_file", "search_content", "git_status", "git_diff", "git_log"}
+COMPANION_READ = {"list_directory", "read_file", "search_content"}
+COMPANION_WRITE = COMPANION_READ | {"write_file", "edit_file"}
 SKIP = {".git", "node_modules", "Pods", "build", ".venv", "__pycache__"}
 SECRET = {".env", ".aws", ".ssh", ".gnupg", ".codex", ".agents"}
 def provider_base_url(config):
@@ -112,11 +115,20 @@ def available_models(config):
             hint += " Start llama-server with a model loaded, then try again."
         return [], hint
 
+def tools_for_mode(mode):
+    if mode == "plan":
+        return READ_ONLY
+    if mode == "companion-plan":
+        return COMPANION_READ
+    if mode == "companion-code":
+        return COMPANION_WRITE
+    return SPECS
+
 def tool_definitions(mode):
     return [{"type": "function", "function": {"name": name, "description": desc,
              "parameters": {"type": "object", "properties": {k: {"type": v} for k, v in fields.items()},
                             "required": list(fields), "additionalProperties": False}}}
-            for name, (desc, fields) in SPECS.items() if mode != "plan" or name in READ_ONLY]
+            for name, (desc, fields) in SPECS.items() if name in tools_for_mode(mode)]
 
 def complete(config, messages, mode):
     tools = tool_definitions(mode)
@@ -171,6 +183,8 @@ class Workspace:
             raise ValueError("Unknown tool")
         if self.mode == "plan" and name not in READ_ONLY:
             raise ValueError("Plan mode permits read-only tools")
+        if self.mode.startswith("companion-") and name not in tools_for_mode(self.mode):
+            raise ValueError("This action is unavailable in the companion workspace")
         if name in {"write_file", "edit_file"}:
             path = self.path(args["path"])
             old = path.read_text() if path.exists() else ""
@@ -179,6 +193,19 @@ class Workspace:
                 if not args["old"] or old.count(args["old"]) != 1:
                     raise ValueError("Edit target must occur exactly once")
                 content = old.replace(args["old"], args["new"], 1)
+            if self.mode == "companion-code":
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False) as output:
+                    temporary = Path(output.name)
+                    try:
+                        output.write(content)
+                        output.close()
+                        if path.exists():
+                            temporary.chmod(path.stat().st_mode & 0o777)
+                        temporary.replace(path)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+                return "File saved"
             print("".join(difflib.unified_diff(old.splitlines(True), content.splitlines(True), fromfile=str(path), tofile=str(path))))
             if not confirm(f"Write {path}?"):
                 return "Denied by user"
@@ -232,17 +259,17 @@ class Workspace:
         result = subprocess.run(command, cwd=self.root, shell=shell, capture_output=True, text=True, timeout=60)
         return f"Exit {result.returncode}\n{(result.stdout + result.stderr)[-20000:]}"
 
-def agent(config, workspace, messages, prompt):
+def agent(config, workspace, messages, prompt, emit=print):
     messages.append({"role": "user", "content": prompt})
     for step in range(12):
         print(f"Thinking · step {step + 1}", file=sys.stderr)
         message = complete(config, messages, workspace.mode)
         messages.append(message)
         if message.get("content"):
-            print(message["content"], flush=True)
+            emit(message["content"], flush=True)
         calls = message.get("tool_calls", [])
         if not calls:
-            return
+            return message.get("content")
         for index, call in enumerate(calls):
             call.setdefault("id", f"omi-{step}-{index}")
             fn = call["function"]

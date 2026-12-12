@@ -8,33 +8,55 @@ class OmiVoice: RCTEventEmitter {
   private var request: SFSpeechAudioBufferRecognitionRequest?
   private var task: SFSpeechRecognitionTask?
   private var hasListeners = false
+  private var hasInputTap = false
+  private var recognitionID = UUID()
+  private var lastTranscript = ""
+  private var finishing = false
+  private var finishTimeout: DispatchWorkItem?
 
   override static func requiresMainQueueSetup() -> Bool { true }
-  override func supportedEvents() -> [String]! { ["OmiVoiceTranscript", "OmiVoiceError"] }
+  override func supportedEvents() -> [String]? { ["OmiVoiceTranscript", "OmiVoiceError"] }
   override func startObserving() { hasListeners = true }
-  override func stopObserving() { hasListeners = false }
+  override func stopObserving() {
+    hasListeners = false
+    DispatchQueue.main.async { self.stopEngine() }
+  }
 
   @objc(start:rejecter:)
   func start(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-    SFSpeechRecognizer.requestAuthorization { status in
-      guard status == .authorized else { resolve(false); return }
-      AVCaptureDevice.requestAccess(for: .audio) { granted in
-        guard granted else { resolve(false); return }
-        DispatchQueue.main.async { self.beginRecognition(resolve) }
+    DispatchQueue.main.async {
+      self.stopEngine()
+      let id = self.recognitionID
+      SFSpeechRecognizer.requestAuthorization { status in
+        DispatchQueue.main.async {
+          guard self.recognitionID == id, status == .authorized else { resolve(false); return }
+          AVCaptureDevice.requestAccess(for: .audio) { granted in
+            DispatchQueue.main.async {
+              guard self.recognitionID == id, granted else { resolve(false); return }
+              self.beginRecognition(id: id, resolve: resolve)
+            }
+          }
+        }
       }
     }
   }
 
-  private func beginRecognition(_ resolve: @escaping RCTPromiseResolveBlock) {
+  private func beginRecognition(id: UUID, resolve: RCTPromiseResolveBlock) {
     guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable else { resolve(false); return }
-    stopEngine()
     let audioRequest = SFSpeechAudioBufferRecognitionRequest()
     audioRequest.shouldReportPartialResults = true
     request = audioRequest
     let input = engine.inputNode
-    input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
+    let format = input.outputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0 else {
+      stopEngine()
+      resolve(false)
+      return
+    }
+    input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
       audioRequest.append(buffer)
     }
+    hasInputTap = true
     engine.prepare()
     do {
       try engine.start()
@@ -44,12 +66,21 @@ class OmiVoice: RCTEventEmitter {
           let transcript = result.bestTranscription.formattedString
           let isFinal = result.isFinal
           DispatchQueue.main.async {
-            if self.hasListeners { self.sendEvent(withName: "OmiVoiceTranscript", body: ["text": transcript, "final": isFinal]) }
-            if isFinal { self.stopEngine() }
+            guard self.recognitionID == id else { return }
+            if !transcript.isEmpty { self.lastTranscript = transcript }
+            if isFinal { self.finishRecognition() }
+            else if !self.finishing && self.hasListeners {
+              self.sendEvent(withName: "OmiVoiceTranscript", body: ["text": transcript, "final": false])
+            }
           }
         } else if let error {
           let message = error.localizedDescription
           DispatchQueue.main.async {
+            guard self.recognitionID == id else { return }
+            if self.finishing {
+              self.finishRecognition()
+              return
+            }
             if self.hasListeners { self.sendEvent(withName: "OmiVoiceError", body: message) }
             self.stopEngine()
           }
@@ -64,15 +95,48 @@ class OmiVoice: RCTEventEmitter {
   }
 
   @objc(stop:rejecter:)
-  func stop(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+  func stop(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      // Stop audio immediately, including a release during the permission prompt.
+      self.stopCapture()
+      if self.task == nil {
+        self.finishRecognition()
+      } else if !self.finishing {
+        self.finishing = true
+        self.request?.endAudio()
+        let id = self.recognitionID
+        let timeout = DispatchWorkItem { [weak self] in
+          guard let self, self.recognitionID == id else { return }
+          self.finishRecognition()
+        }
+        self.finishTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: timeout)
+      }
+      resolve(true)
+    }
+  }
+
+  private func stopCapture() {
+    if engine.isRunning { engine.stop() }
+    if hasInputTap {
+      engine.inputNode.removeTap(onBus: 0)
+      hasInputTap = false
+    }
+  }
+
+  private func finishRecognition() {
+    let text = lastTranscript
     stopEngine()
-    resolve(true)
+    if hasListeners { sendEvent(withName: "OmiVoiceTranscript", body: ["text": text, "final": true]) }
   }
 
   private func stopEngine() {
-    if engine.isRunning { engine.stop() }
-    engine.inputNode.removeTap(onBus: 0)
-    request?.endAudio()
+    recognitionID = UUID()
+    finishTimeout?.cancel()
+    finishTimeout = nil
+    finishing = false
+    lastTranscript = ""
+    stopCapture()
     task?.cancel()
     request = nil
     task = nil

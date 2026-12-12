@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Omi Desktop</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#17191f;color:#eee}
+body{max-width:74rem;margin:auto;padding:1.5rem;box-sizing:border-box}
+h1{margin:0}.muted{color:#afb3c1}.panel{background:#22252e;border:1px solid #373b48;border-radius:.8rem;padding:1rem}
+input,textarea,button{font:inherit;color:inherit;background:#2b2f3c;border:1px solid #464d5d;border-radius:.45rem;padding:.65rem}
+[hidden]{display:none!important}
+button{cursor:pointer}button:hover,button:focus-visible{background:#383f52}.accent{background:#574b91}
+#pair{margin-top:1rem;display:flex;gap:.5rem;flex-wrap:wrap}#pair input{flex:1;min-width:12rem}
+#layout:not([hidden]){display:grid;grid-template-columns: minmax(12rem,1fr) minmax(0,3fr);gap:1rem}
+#chats{display:grid;gap:.35rem;max-height:59vh;overflow:auto}#chats button{text-align:left;overflow-wrap:anywhere}
+#messages{height:50vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#messages p{padding:.8rem;background:#2d303b;border-radius:.5rem}#composer{display:flex;gap:.5rem;margin-top:.9rem}
+textarea{min-width:0;flex:1;resize:vertical}#status{min-height:1.5rem}
+@media(max-width:660px){#layout:not([hidden]){grid-template-columns:1fr}#chats{max-height:10rem}#messages{height:40vh}}
+</style>
+</head>
+<body>
+<header><h1>Omi Desktop</h1><p class="muted">Chat with the local model running on this computer.</p></header>
+<form id="pair" class="panel"><input id="pairKey" type="password" required placeholder="Pairing key" aria-label="Pairing key"><button class="accent">Connect</button></form>
+<p id="status" role="status"></p>
+<main id="layout" hidden>
+<aside class="panel"><button id="new">New chat</button><h2>Chats</h2><nav id="chats"></nav></aside>
+<section class="panel"><h2 id="title">New chat</h2><div id="messages" aria-live="polite"></div>
+<form id="composer"><textarea id="prompt" aria-label="Message" placeholder="Message Omi" maxlength="5000" required></textarea><button id="send" class="accent">Send</button></form></section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+let key = '', title = null, history = { tasks: [], conversations: {} };
+const setStatus = message => { byId('status').textContent = message; };
+async function request(path, body) {
+  const response = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: {Authorization: 'Bearer ' + key, ...(body ? {'Content-Type': 'application/json'} : {})},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
+}
+function showHistory() {
+  const chats = byId('chats');
+  chats.replaceChildren(...history.tasks.map(name => {
+    const button = document.createElement('button');
+    button.textContent = name;
+    button.setAttribute('aria-current', String(title === name));
+    button.onclick = () => { title = name; showHistory(); };
+    return button;
+  }));
+  byId('title').textContent = title || 'New chat';
+  const messages = byId('messages');
+  messages.replaceChildren(...((title && Object.hasOwn(history.conversations, title) && history.conversations[title]) || []).map(turn => {
+    const message = document.createElement('p');
+    const role = document.createElement('strong');
+    role.textContent = turn.role === 'user' ? 'You' : 'Omi';
+    message.append(role, document.createElement('br'), turn.text);
+    return message;
+  }));
+  messages.scrollTop = messages.scrollHeight;
+}
+byId('pair').onsubmit = async event => {
+  event.preventDefault();
+  key = byId('pairKey').value.trim();
+  try {
+    history = await request('/api/history');
+    byId('pairKey').value = '';
+    byId('pair').hidden = true;
+    byId('layout').hidden = false;
+    showHistory();
+    setStatus('Connected');
+  } catch (error) { setStatus(error.message); }
+};
+byId('new').onclick = () => { title = null; showHistory(); byId('prompt').focus(); };
+byId('composer').onsubmit = async event => {
+  event.preventDefault();
+  const prompt = byId('prompt').value.trim();
+  if (!prompt || byId('send').disabled) return;
+  byId('send').disabled = true;
+  setStatus('Waiting for Omi…');
+  try {
+    const reply = await request('/api/chat', {title, prompt});
+    title = reply.title;
+    byId('prompt').value = '';
+    history = await request('/api/history');
+    showHistory();
+    setStatus('Reply received');
+  } catch (error) { setStatus(error.message); }
+  finally { byId('send').disabled = false; }
+};
+</script>
+</body>
+</html>

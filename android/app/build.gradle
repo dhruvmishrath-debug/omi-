@@ -7,6 +7,9 @@ apply plugin: "com.facebook.react"
  * By default you don't need to apply any configuration, just uncomment the lines you need.
  */
 react {
+    if (project.hasProperty("omiBundleDebug")) {
+        debuggableVariants = []
+    }
     /* Folders */
     //   The root of your project, i.e. where "package.json" lives. Default is '../..'
     // root = file("../../")
@@ -84,6 +87,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
+        buildConfigField "boolean", "OMI_OFFLINE_BUNDLE", project.hasProperty("omiBundleDebug") ? "true" : "false"
     }
     buildTypes {
         // Android Gradle Plugin creates a debug key in each developer's home directory.

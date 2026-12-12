@@ -10,7 +10,11 @@ const secureStore = NativeModules.OmiSecureStore as {
 
 export type ProviderKind = 'OpenCode CLI' | 'OpenCode Console' | 'OpenAI' | 'Anthropic' | 'Gemini' | 'Grok' | 'Groq' | 'OpenRouter' | 'NVIDIA' | 'Ollama' | 'Custom' | 'DeepSeek' | 'Mistral' | 'Together AI' | 'Fireworks AI' | 'llama.cpp';
 export type ProviderConfig = { id: string; kind: ProviderKind; label: string; baseUrl: string; model: string };
-export type ChatTurn = { role: 'user' | 'assistant'; text: string };
+export const OMI_LOCAL_MODEL = 'omi-local:v1';
+export const OMI_LOCAL_URL = 'http://127.0.0.1:11434/v1';
+export type ChatTurn = { role: 'user' | 'assistant'; text: string; timestamp?: number };
+export type Attachment = { path: string; name: string; kind: 'folder' | 'image' | 'file' };
+export type AttachmentContent = Attachment & { text?: string; image?: string };
 export type LocalHistory = { tasks: string[]; conversations: Record<string, ChatTurn[]>; archivedTasks?: string[] };
 export type Automation = {
   id: string;
@@ -105,7 +109,24 @@ export function recentChatContext(turns: ChatTurn[], maxTurns = 12, maxCharacter
 export async function loadProviders(): Promise<ProviderConfig[]> {
   const raw = await secureStore.getPreference(pref);
   if (!raw) return [];
-  try { return JSON.parse(raw) as ProviderConfig[]; } catch { return []; }
+  try {
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter(provider => provider
+        && typeof provider.id === 'string'
+        && typeof provider.kind === 'string'
+        && typeof provider.label === 'string'
+        && typeof provider.baseUrl === 'string'
+        && typeof provider.model === 'string')
+      .map(provider => {
+        // Older Omi builds saved this local model name as the provider kind.
+        if (provider.kind === 'XROKS_16_B' && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):11434\/v1\/?$/i.test(provider.baseUrl)) {
+          return { ...provider, kind: 'Ollama' };
+        }
+        return provider;
+      });
+  } catch { return []; }
 }
 export async function loadAutomations(): Promise<Automation[]> {
   const raw = await secureStore.getPreference(automationPref);
@@ -159,6 +180,46 @@ export async function saveLocalHistory(value: LocalHistory) {
 
 function normalizedBase(base: string) { return base.replace(/\/+$/, ''); }
 
+let localOllamaStartup: Promise<void> | undefined;
+
+async function prepareOllama(kind: ProviderKind, base: string): Promise<void> {
+  if (kind !== 'Ollama' || !/^http:\/\/(?:127\.0\.0\.1|localhost):11434(?:\/v1)?$/i.test(normalizedBase(base))) return;
+  const ensureLocalOllama = NativeModules.OmiSecureStore?.ensureLocalOllama;
+  if (!ensureLocalOllama) return;
+  localOllamaStartup ??= Promise.resolve(ensureLocalOllama()).then(() => {}).finally(() => {
+    localOllamaStartup = undefined;
+  });
+  return localOllamaStartup;
+}
+
+export function isOmiLocalModel(provider: ProviderConfig): boolean {
+  return provider.kind === 'Ollama' && provider.model === OMI_LOCAL_MODEL
+    && normalizedBase(provider.baseUrl) === OMI_LOCAL_URL;
+}
+
+export async function interpretLocalCommand(request: string): Promise<string> {
+  const system = 'Convert a direct request to open a Mac app, open a folder or file, open a website, '
+    + 'search the web, or use Chrome/Safari tabs into one English command. Use only '
+    + 'Open, Reveal, Search, Count tabs, or Switch to. Keep names, paths and URLs exact. '
+    + 'Preserve the requested browser. Separate multiple supported actions with then. '
+    + 'For anything else, including questions, examples, sending messages, '
+    + 'deleting files or running commands, return NONE. Output only the command or NONE.';
+  await prepareOllama('Ollama', OMI_LOCAL_URL);
+  const response = await fetchWithTimeout(`${OMI_LOCAL_URL}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: OMI_LOCAL_MODEL,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: request }],
+      temperature: 0,
+      max_tokens: 100,
+    }),
+  }, 12000);
+  if (!response.ok) return '';
+  const value = (await response.json())?.choices?.[0]?.message?.content;
+  return typeof value === 'string' ? value.trim() : '';
+}
+
 async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 45000): Promise<Response> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -172,15 +233,22 @@ async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs =
   }
 }
 
-export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], directory = '', mode = 'Ask'): Promise<string> {
+export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], directory = '', mode = 'Ask', attachments: AttachmentContent[] = []): Promise<string> {
+  const images = attachments.filter(item => item.image);
   if (provider.kind === 'OpenCode CLI') {
     const run = NativeModules.OmiSecureStore?.runOpenCode;
     if (!run) throw new Error('OpenCode CLI support is not available in this Omi build.');
     if (mode === 'Code' && !directory) throw new Error('Choose a workspace folder before using Code mode. Use the branch/workspace button near the top.');
     const prompt = turns.map(turn => `${turn.role === 'user' ? 'User' : 'Assistant'}: ${turn.text}`).join('\n\n');
     const agent = mode === 'Code' ? 'build' : 'plan';
+    if (images.length) {
+      const runWithFiles = NativeModules.OmiSecureStore?.runOpenCodeWithFiles;
+      if (!runWithFiles) throw new Error('This build of Omi cannot attach images to OpenCode.');
+      return runWithFiles(prompt, directory, provider.model, agent, images.map(item => item.path));
+    }
     return run(prompt, directory, provider.model, agent);
   }
+  await prepareOllama(provider.kind, provider.baseUrl);
   const key = await getProviderSecret(provider.id);
   if (!['Ollama', 'llama.cpp', 'Custom'].includes(provider.kind) && !key) throw new Error(`Add an API key for ${provider.label} in Settings → Models, or use a free local Ollama model.`);
 
@@ -189,16 +257,14 @@ export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], d
   // It works with free local models (no key) and with any BYOK cloud model.
   // Plain Ask chat, and team analysis calls (no directory), stay direct chat.
   if (directory && (mode === 'Code' || mode === 'Plan')) {
+    if (images.length) throw new Error('For image attachments, use Ask mode with a model that supports images, or select OpenCode CLI with an image-capable model.');
     if (!provider.model && !isFreeLocalProvider(provider)) {
       throw new Error(`Choose a model ID for ${provider.label} in Settings → Models before using Code mode.`);
     }
     const terminalKey = TERMINAL_PROVIDER_KEYS[provider.kind];
     const runMyAgent = NativeModules.OmiSecureStore?.runMyAgent;
     if (!runMyAgent) {
-      throw new Error(
-        `Omi's terminal agent is not available in this build. Rebuild the macOS app, or run the same agent in Terminal:\n` +
-        `./agent/myagent --provider ${terminalKey}${provider.model ? ` --model ${provider.model}` : ''} --workspace "${directory}" --mode ${mode === 'Code' ? 'auto' : 'plan'} --yes chat "<your request>"`,
-      );
+      throw new Error('This Omi build is missing the terminal agent connection. Quit Omi and reopen the updated Omi.app on your Desktop. If you launch Omi from Xcode, rebuild the macOS target first.');
     }
     const prompt = turns.map(turn => `${turn.role === 'user' ? 'User' : 'Assistant'}: ${turn.text}`).join('\n\n');
     return runMyAgent(prompt, directory, terminalKey, provider.model, provider.baseUrl, key, mode === 'Code' ? 'auto' : 'plan');
@@ -209,17 +275,29 @@ export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], d
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   let url: string;
   let payload: Record<string, unknown>;
+  const messages = turns.map((turn, index) => {
+    if (!images.length || index !== turns.length - 1 || turn.role !== 'user') return { role: turn.role, content: turn.text };
+    const imageParts = images.map(({ image }) => provider.kind === 'Anthropic'
+      ? { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image!.split(',')[1] } }
+      : { type: 'image_url', image_url: { url: image } });
+    return { role: turn.role, content: [{ type: 'text', text: turn.text }, ...imageParts] };
+  });
   if (provider.kind === 'Anthropic') {
     url = `${base}/v1/messages`;
     headers['x-api-key'] = key;
     headers['anthropic-version'] = '2023-06-01';
-    payload = { model: provider.model, system: identity, max_tokens: 2048, messages: turns.map(t => ({ role: t.role, content: t.text })) };
+    payload = { model: provider.model, system: identity, max_tokens: 2048, messages };
   } else {
     url = `${base}/chat/completions`;
     if (key) headers.Authorization = `Bearer ${key}`;
-    payload = { model: provider.model, messages: [{ role: 'system', content: identity }, ...turns.map(t => ({ role: t.role, content: t.text }))] };
+    payload = { model: provider.model, messages: [{ role: 'system', content: identity }, ...messages] };
   }
-  const response = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(payload) }, ['Ollama', 'llama.cpp'].includes(provider.kind) ? 60000 : 45000);
+  const response = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(payload) }, ['Ollama', 'llama.cpp'].includes(provider.kind) ? 60000 : 45000).catch(error => {
+    if (provider.kind === 'Ollama' && error instanceof TypeError) {
+      throw new Error('Omi lost its connection to Ollama. Check that Ollama is running, then try again.');
+    }
+    throw error;
+  });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = data?.error?.message ?? data?.message ?? `Provider request failed (${response.status}).`;
@@ -235,6 +313,7 @@ export async function testProvider(provider: ProviderConfig): Promise<string> {
 }
 
 export async function discoverModels(kind: ProviderKind, baseUrl: string, apiKey: string): Promise<string[]> {
+  await prepareOllama(kind, baseUrl);
   const base = normalizedBase(baseUrl);
   const headers: Record<string, string> = {};
   let url = kind === 'OpenCode Console' ? 'https://opencode.ai/inference/v1/models' : `${base}/models`;

@@ -1,6 +1,8 @@
 import { NativeModules } from 'react-native';
 import {
   askProvider,
+  discoverModels,
+  loadProviders,
   providerCostLabel,
   recentChatContext,
   TERMINAL_PROVIDER_KEYS,
@@ -11,6 +13,7 @@ jest.mock('react-native', () => ({
   NativeModules: {
     OmiSecureStore: {
       runMyAgent: jest.fn(async () => 'agent reply'),
+      ensureLocalOllama: jest.fn(async () => true),
       getSecret: jest.fn(async (key: string) => (key === 'provider.openai-1' ? 'sk-test-key' : '')),
       setSecret: jest.fn(async () => true),
       deleteSecret: jest.fn(async () => true),
@@ -43,6 +46,43 @@ beforeEach(() => {
   runMyAgent.mockResolvedValue('agent reply');
 });
 
+test('waits for a single local Ollama startup before concurrent requests', async () => {
+  const ensure = NativeModules.OmiSecureStore.ensureLocalOllama as jest.Mock;
+  let ready!: () => void;
+  ensure.mockImplementationOnce(() => new Promise<void>(resolve => { ready = resolve; }));
+  const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+    ok: true,
+    json: async () => ({ choices: [{ message: { content: 'Ready' } }], data: [{ id: ollama.model }] }),
+  } as Response);
+  try {
+    const chat = askProvider(ollama, [{ role: 'user', text: 'Hi' }]);
+    const list = discoverModels('Ollama', ollama.baseUrl, '');
+    expect(ensure).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+    ready();
+    await expect(chat).resolves.toBe('Ready');
+    await expect(list).resolves.toEqual([ollama.model]);
+  } finally {
+    fetchMock.mockRestore();
+  }
+});
+
+test('reports an unavailable local Ollama server and allows a subsequent retry', async () => {
+  const ensure = NativeModules.OmiSecureStore.ensureLocalOllama as jest.Mock;
+  ensure.mockRejectedValueOnce(new Error('Ollama did not respond'));
+  const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+    ok: true, json: async () => ({ data: [{ id: ollama.model }] }),
+  } as Response);
+  try {
+    await expect(discoverModels('Ollama', ollama.baseUrl, '')).rejects.toThrow('Ollama did not respond');
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(discoverModels('Ollama', ollama.baseUrl, '')).resolves.toEqual([ollama.model]);
+    expect(ensure).toHaveBeenCalledTimes(2);
+  } finally {
+    fetchMock.mockRestore();
+  }
+});
+
 test('every non-CLI provider maps to a terminal agent key, with free local labelled free', () => {
   expect(TERMINAL_PROVIDER_KEYS.Ollama).toBe('ollama');
   expect(TERMINAL_PROVIDER_KEYS['llama.cpp']).toBe('llamacpp');
@@ -50,6 +90,13 @@ test('every non-CLI provider maps to a terminal agent key, with free local label
   expect(TERMINAL_PROVIDER_KEYS['OpenCode Console']).toBe('opencode-console');
   expect(providerCostLabel('Ollama')).toBe('Free · local');
   expect(providerCostLabel('OpenAI')).toBe('Your API key');
+});
+
+test('loads the legacy Ollama model with its original provider ID and settings', async () => {
+  const saved = { ...ollama, kind: 'XROKS_16_B', label: 'My local model' };
+  NativeModules.OmiSecureStore.getPreference.mockResolvedValueOnce(JSON.stringify([saved, null, openai]));
+  expect(await loadProviders()).toEqual([{ ...saved, kind: 'Ollama' }, openai]);
+  expect(NativeModules.OmiSecureStore.setPreference).not.toHaveBeenCalled();
 });
 
 test('recent request context stays bounded while retaining the newest user prompt', () => {

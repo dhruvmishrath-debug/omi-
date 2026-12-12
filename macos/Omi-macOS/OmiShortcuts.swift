@@ -4,13 +4,33 @@ import React
 @objc(OmiShortcuts)
 class OmiShortcuts: RCTEventEmitter {
   private var monitor: Any?
+  private var globalFnMonitor: Any?
+  private var miniObserver: NSObjectProtocol?
+  private var fnHeld = false
+  private var fnRecording = false
+  private var fnStart: DispatchWorkItem?
+  private var fnReleaseCheck: Timer?
 
   override static func requiresMainQueueSetup() -> Bool { true }
-  override func supportedEvents() -> [String]! { ["OmiShortcut"] }
+  override func supportedEvents() -> [String]? { ["OmiShortcut", "OmiMiniCommand"] }
 
   override func startObserving() {
     guard monitor == nil else { return }
-    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+    miniObserver = NotificationCenter.default.addObserver(forName: Notification.Name.omiMiniCommand, object: nil, queue: .main) { [weak self] event in
+      self?.sendEvent(withName: "OmiMiniCommand", body: event.userInfo)
+    }
+    globalFnMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+      MainActor.assumeIsolated { self?.handleFunctionKey(event) }
+    }
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+      if event.type == .flagsChanged {
+        MainActor.assumeIsolated { self?.handleFunctionKey(event) }
+        return event
+      }
+      // A shortcut chord inside Omi takes precedence over bare Fn dictation.
+      MainActor.assumeIsolated {
+        if self?.fnHeld == true { self?.endFunctionKeyHold() }
+      }
       guard event.modifierFlags.contains(.command), let key = event.charactersIgnoringModifiers?.lowercased() else { return event }
       let action: String?
       switch key {
@@ -26,5 +46,72 @@ class OmiShortcuts: RCTEventEmitter {
 
   override func stopObserving() {
     if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+    if let globalFnMonitor { NSEvent.removeMonitor(globalFnMonitor); self.globalFnMonitor = nil }
+    if let miniObserver { NotificationCenter.default.removeObserver(miniObserver); self.miniObserver = nil }
+    DispatchQueue.main.async {
+      self.endFunctionKeyHold()
+      OmiMiniStore.shared.state = OmiMiniState()
+    }
+  }
+
+  @MainActor
+  private func handleFunctionKey(_ event: NSEvent) {
+    let modifiers = event.modifierFlags
+    let chord: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
+    guard modifiers.contains(.function), modifiers.intersection(chord).isEmpty else {
+      endFunctionKeyHold()
+      return
+    }
+    // Physical Fn/Globe. Other keys can carry the function flag too.
+    guard event.keyCode == 63, !fnHeld else { return }
+    guard NSApp.windows.contains(where: { $0.title == "Omi mini" && $0.isVisible }) else { return }
+
+    fnHeld = true
+    let start = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated { self?.beginFunctionKeyRecording() }
+    }
+    fnStart = start
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: start)
+  }
+
+  @MainActor
+  private func beginFunctionKeyRecording() {
+    guard fnHeld else { return }
+    guard CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn),
+          NSApp.windows.contains(where: { $0.title == "Omi mini" && $0.isVisible }) else {
+      endFunctionKeyHold()
+      return
+    }
+    fnRecording = true
+    OmiMiniStore.shared.send("fnDown", fields: ["text": OmiMiniStore.shared.voiceDraft])
+    // A release may be missed while app focus or system UI changes.
+    let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+      if !CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn) {
+        MainActor.assumeIsolated { self?.endFunctionKeyHold() }
+      }
+    }
+    fnReleaseCheck = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  @MainActor
+  private func endFunctionKeyHold() {
+    fnHeld = false
+    fnStart?.cancel()
+    fnStart = nil
+    fnReleaseCheck?.invalidate()
+    fnReleaseCheck = nil
+    if fnRecording {
+      fnRecording = false
+      OmiMiniStore.shared.send("fnUp")
+    }
+  }
+
+  @objc(updateMiniState:)
+  func updateMiniState(_ state: NSDictionary) {
+    guard JSONSerialization.isValidJSONObject(state),
+          let data = try? JSONSerialization.data(withJSONObject: state),
+          let snapshot = try? JSONDecoder().decode(OmiMiniState.self, from: data) else { return }
+    DispatchQueue.main.async { OmiMiniStore.shared.state = snapshot }
   }
 }

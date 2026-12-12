@@ -32,11 +32,6 @@ const config = {
       return context.resolveRequest(context, moduleName, platform);
     },
   },
-  serializer: {
-    getModulesRunBeforeMainModule: () => [
-      path.join(macOSReactNativePath, 'Libraries/Core/InitializeCore.js'),
-    ],
-  },
 };
 
 module.exports = mergeConfig(defaultConfig, config);

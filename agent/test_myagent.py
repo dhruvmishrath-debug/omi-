@@ -43,6 +43,20 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "read-only"):
             workspace.execute("execute_terminal", {"command": "touch x"})
 
+    def test_companion_modes_scope_tools_and_writes(self):
+        plan = myagent.Workspace(self.root, "companion-plan")
+        code = myagent.Workspace(self.root, "companion-code")
+        args = {"path": "src/notes.txt", "content": "notes"}
+        with self.assertRaises(ValueError):
+            plan.execute("write_file", args)
+        with self.assertRaises(ValueError):
+            code.execute("write_file", {**args, "path": "../notes.txt"})
+        for tool in ("delete_file", "execute_terminal", "run_tests", "git_status"):
+            with self.assertRaises(ValueError):
+                code.execute(tool, {})
+        self.assertEqual(code.execute("write_file", args), "File saved")
+        self.assertEqual(plan.execute("read_file", {"path": args["path"]}), "notes")
+
     def test_auto_mode_shows_diff_and_requires_edit_approval(self):
         target = self.root / "notes.txt"
         target.write_text("before\n")

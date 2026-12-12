@@ -1,12 +1,13 @@
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, DeviceEventEmitter, NativeModules } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
-import App, { parseComputerCommand } from '../App';
-import { askProvider, loadAutomations, loadLocalHistory, loadProviders, loadWorkspaces, saveAutomations, saveLocalHistory, type ProviderConfig } from '../models';
+import App, { parseAppAction, parseComputerCommand, parseComputerCommands, parseWhatsAppDraft, parseWhatsAppSend } from '../App';
+import { askProvider, interpretLocalCommand, loadAutomations, loadLocalHistory, loadProviders, loadWorkspaces, OMI_LOCAL_MODEL, OMI_LOCAL_URL, saveAutomations, saveLocalHistory, type ProviderConfig } from '../models';
 
 jest.mock('../models', () => ({
   ...jest.requireActual('../models'),
   askProvider: jest.fn(),
+  interpretLocalCommand: jest.fn(),
   loadProviders: jest.fn(),
   loadAutomations: jest.fn(async () => []),
   saveAutomations: jest.fn(async () => {}),
@@ -14,6 +15,7 @@ jest.mock('../models', () => ({
   loadWorkspaces: jest.fn(async () => ['/tmp/my-project']),
   loadLocalHistory: jest.fn(),
   saveLocalHistory: jest.fn(async () => {}),
+  saveWorkspaces: jest.fn(async () => {}),
 }));
 
 const provider: ProviderConfig = {
@@ -72,6 +74,221 @@ async function clickAlert(label: string) {
   await act(async () => { button.onPress?.(); });
 }
 
+test('opens Models settings when a saved model has an unrecognized provider badge', async () => {
+  jest.mocked(loadProviders).mockResolvedValueOnce([
+    { ...provider, kind: 'LegacyProvider' as ProviderConfig['kind'] },
+  ]);
+  const app = await mount();
+  try {
+    await press(app, 'Show sidebar');
+    await press(app, 'Settings');
+    const modelsTab = app.root.findAll(node =>
+      node.props.accessibilityState
+      && typeof node.props.onPress === 'function'
+      && !!node.findAll(child => child.props.children === 'Models').length).at(-1);
+    expect(modelsTab).toBeDefined();
+    await act(async () => modelsTab!.props.onPress());
+    expect(byLabel(app, 'Select Test model, test').props.accessibilityState.selected).toBe(true);
+  } finally {
+    await act(async () => app.unmount());
+  }
+});
+
+test('runs a translated local Mac action only after showing it for approval', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const openComputerTarget = jest.fn(async () => true);
+  NativeModules.OmiSecureStore = { openComputerTarget };
+  jest.mocked(loadProviders).mockResolvedValueOnce([
+    { ...provider, kind: 'Ollama', model: OMI_LOCAL_MODEL, baseUrl: OMI_LOCAL_URL },
+  ]);
+  jest.mocked(interpretLocalCommand).mockResolvedValueOnce('Open Calculator');
+  const app = await mount();
+  try {
+    await draft(app, 'Mere liye Calculator zara kholo');
+    await press(app, 'Send message');
+    expect(interpretLocalCommand).toHaveBeenCalledWith('Mere liye Calculator zara kholo');
+    expect(openComputerTarget).not.toHaveBeenCalled();
+    await press(app, 'Allow permission');
+    await press(app, 'Allow permission');
+    expect(openComputerTarget).toHaveBeenCalledWith('Calculator', '');
+    expect(askProvider).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('copies the original prompt and reply and preserves indentation in code blocks', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const copyText = jest.fn(async () => true);
+  NativeModules.OmiSecureStore = { copyText };
+  const code = 'if ready:\n    print("yes")\n\n    finish()';
+  const reply = ['Try this', '```python', code, '```'].join('\n');
+  jest.mocked(loadLocalHistory).mockResolvedValueOnce({
+    tasks: ['Copy example'],
+    conversations: { 'Copy example': [{ role: 'user', text: 'Example prompt' }, { role: 'assistant', text: reply }] },
+    archivedTasks: [],
+  });
+  const app = await mount();
+  try {
+    await press(app, 'Show sidebar');
+    const chat = app.root.findAll(node => typeof node.props.onPress === 'function'
+      && node.findAll(child => child.props.children === 'Copy example').length > 0).at(-1);
+    await act(async () => chat!.props.onPress());
+    await press(app, 'Copy prompt');
+    await press(app, 'Copy reply');
+    await press(app, 'Copy code');
+    await draft(app, 'Unsent draft');
+    await press(app, 'Copy draft');
+    expect(copyText.mock.calls).toEqual([['Example prompt'], [reply], [code], ['Unsent draft']]);
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('Mini requests use inline approval, keep the main draft, and save the reply', async () => {
+  const previous = NativeModules.OmiShortcuts;
+  const updateMiniState = jest.fn();
+  NativeModules.OmiShortcuts = { updateMiniState, addListener: jest.fn(), removeListeners: jest.fn() };
+  const app = await mount();
+  try {
+    await draft(app, 'Unsent main draft');
+    jest.mocked(askProvider).mockResolvedValueOnce('Mini reply');
+    await act(async () => {
+      DeviceEventEmitter.emit('OmiMiniCommand', { action: 'send', id: 'sample-mini-request', text: 'Explain this code', mode: 'Plan' });
+    });
+    const approval = updateMiniState.mock.lastCall?.[0].approval;
+    expect(approval).toMatchObject({ title: 'Send this request to your models?' });
+    expect(askProvider).not.toHaveBeenCalled();
+
+    await act(async () => {
+      DeviceEventEmitter.emit('OmiMiniCommand', { action: 'allow', approvalId: approval.id });
+    });
+
+    expect(askProvider).toHaveBeenCalledWith(provider, expect.any(Array), '/tmp/my-project', 'Plan');
+    expect(updateMiniState.mock.lastCall?.[0].reply).toMatchObject({ id: 'sample-mini-request', text: 'Mini reply' });
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Explain this code'].at(-1)).toMatchObject({ role: 'assistant', text: 'Mini reply' });
+    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Message Omi' && node.props.value === 'Unsent main draft').length).toBeGreaterThan(0);
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiShortcuts = previous;
+  }
+});
+
+test('Mini can resume a recent chat and start a separate chat without changing the main draft', async () => {
+  const previousShortcuts = NativeModules.OmiShortcuts;
+  const previousStore = NativeModules.OmiSecureStore;
+  const updateMiniState = jest.fn();
+  NativeModules.OmiShortcuts = { updateMiniState, addListener: jest.fn(), removeListeners: jest.fn() };
+  NativeModules.OmiSecureStore = { getPreference: jest.fn(async key => key === 'computerAccessMode' ? 'ask-sensitive' : null) };
+  jest.mocked(loadLocalHistory).mockResolvedValueOnce({
+    tasks: ['First chat', 'Archived chat'],
+    conversations: { 'First chat': [{ role: 'user', text: 'Earlier question' }, { role: 'assistant', text: 'Earlier reply' }] },
+    archivedTasks: ['Archived chat'],
+  });
+  jest.mocked(askProvider).mockResolvedValue('Mini reply');
+  const app = await mount();
+  const command = async (action: string, fields = {}) => {
+    await act(async () => { DeviceEventEmitter.emit('OmiMiniCommand', { action, ...fields }); });
+  };
+  try {
+    await draft(app, 'Unsent main draft');
+    expect(updateMiniState.mock.lastCall?.[0].recentChats).toEqual(['First chat']);
+    await command('selectChat', { chat: 'Archived chat' });
+    expect(updateMiniState.mock.lastCall?.[0].chat).toBeNull();
+    await command('selectChat', { chat: 'First chat' });
+    expect(updateMiniState.mock.lastCall?.[0]).toMatchObject({ chat: 'First chat', reply: { text: 'Earlier reply' } });
+    await command('send', { id: 'follow-up', text: 'Follow-up' });
+    expect(jest.mocked(askProvider).mock.lastCall?.[1]).toEqual(expect.arrayContaining([{ role: 'user', text: 'Earlier question' }]));
+    await command('newChat');
+    expect(updateMiniState.mock.lastCall?.[0]).toMatchObject({ chat: null, reply: null });
+    await command('send', { id: 'new', text: 'Separate question' });
+    expect(jest.mocked(askProvider).mock.lastCall?.[1].slice(1)).toEqual([{ role: 'user', text: 'Separate question' }]);
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['First chat']).toHaveLength(4);
+    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Message Omi' && node.props.value === 'Unsent main draft').length).toBeGreaterThan(0);
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiShortcuts = previousShortcuts;
+    NativeModules.OmiSecureStore = previousStore;
+  }
+});
+
+test('the plus menu selects Code and sends only remaining attachments after approval', async () => {
+  const previousStore = NativeModules.OmiSecureStore;
+  const keep = { path: '/tmp/keep.txt', name: 'keep.txt', kind: 'file' };
+  const remove = { path: '/tmp/remove.png', name: 'remove.png', kind: 'image' };
+  const readAttachments = jest.fn(async () => [{ ...keep, text: 'Local test excerpt' }]);
+  NativeModules.OmiSecureStore = {
+    selectAttachments: jest.fn(async () => [keep, remove]),
+    readAttachments,
+  };
+  jest.mocked(askProvider).mockResolvedValueOnce('Attachment reviewed');
+  const app = await mount();
+  try {
+    await press(app, 'Add to composer');
+    await press(app, 'Code');
+    await press(app, 'Add to composer');
+    await press(app, 'Files and folders');
+    await press(app, 'Remove remove.png');
+    expect(() => byLabel(app, 'Remove remove.png')).toThrow();
+    await draft(app, 'Review the file');
+    await press(app, 'Send message');
+    expect(readAttachments).not.toHaveBeenCalled();
+    await press(app, 'Allow permission');
+    expect(readAttachments).toHaveBeenCalledWith([keep.path]);
+    const [, turns, workspace, mode, files] = jest.mocked(askProvider).mock.lastCall!;
+    expect(turns.at(-1)?.text).toContain('Local test excerpt');
+    expect(workspace).toBe('/tmp/my-project');
+    expect(mode).toBe('Code');
+    expect(files).toEqual([{ ...keep, text: 'Local test excerpt' }]);
+    const saved = jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Review the file'];
+    expect(saved?.[0].text).toBe('Review the file\n\nAttachments: keep.txt');
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previousStore;
+  }
+});
+
+test('releasing Fn stops Mini dictation even while microphone startup is pending', async () => {
+  const previousShortcuts = NativeModules.OmiShortcuts;
+  const previousVoice = NativeModules.OmiVoice;
+  const updateMiniState = jest.fn();
+  const stop = jest.fn(async () => true);
+  let resolveStart!: (started: boolean) => void;
+  NativeModules.OmiShortcuts = { updateMiniState, addListener: jest.fn(), removeListeners: jest.fn() };
+  NativeModules.OmiVoice = {
+    start: () => new Promise<boolean>(resolve => { resolveStart = resolve; }),
+    stop,
+    addListener: jest.fn(),
+    removeListeners: jest.fn(),
+  };
+  const app = await mount();
+  try {
+    await draft(app, 'Main draft');
+    await act(async () => {
+      DeviceEventEmitter.emit('OmiMiniCommand', { action: 'fnDown', text: 'Mini draft' });
+    });
+    expect(updateMiniState.mock.lastCall?.[0].voice).toMatchObject({ starting: true, holdToTalk: true });
+    await act(async () => {
+      DeviceEventEmitter.emit('OmiMiniCommand', { action: 'fnUp' });
+      resolveStart(false);
+    });
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(updateMiniState.mock.lastCall?.[0].voice).toMatchObject({ listening: false, finishing: true });
+    await act(async () => {
+      DeviceEventEmitter.emit('OmiVoiceTranscript', { text: 'last word', final: true });
+    });
+    expect(updateMiniState.mock.lastCall?.[0].voice).toMatchObject({ text: 'Mini draft last word', listening: false, finishing: false });
+    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Message Omi' && node.props.value === 'Main draft').length).toBeGreaterThan(0);
+    expect(askProvider).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiShortcuts = previousShortcuts;
+    NativeModules.OmiVoice = previousVoice;
+  }
+});
+
 test('Delete Chat requires confirmation and persists only the remaining conversation', async () => {
   const app = await mount();
   await press(app, 'History');
@@ -118,7 +335,7 @@ test('cancelling a model request keeps the conversation local', async () => {
   await press(app, 'Cancel permission');
 
   expect(askProvider).not.toHaveBeenCalled();
-  expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Keep this on this Mac']).toEqual([
+  expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Keep this on this Mac']).toMatchObject([
     { role: 'user', text: 'Keep this on this Mac' },
     { role: 'assistant', text: 'Cancelled. Omi did not run the request.' },
   ]);
@@ -159,4 +376,420 @@ test('FaceTime call requests require a valid destination and carry an explicit c
     confirmation: 'person@example.com',
   });
   expect(parseComputerCommand('call 911')).toBeNull();
+});
+
+test.each([
+  'Open the chat with Alex Rivera in WhatsApp',
+  'Omi, please open Alex Rivera’s WhatsApp chat.',
+  'Open WhatsApp and find Alex Rivera',
+])('recognizes a local WhatsApp action for %s', command => {
+  expect(parseComputerCommand(command)).toEqual({ target: 'WhatsApp', chat: 'Alex Rivera' });
+  expect(parseComputerCommand('Open WhatsApp')).toEqual({ target: 'WhatsApp' });
+  expect(parseComputerCommand('Open the chat with Alex in WhatsApp and send hello')).toBeNull();
+});
+
+test('recognizes WhatsApp search-then-call requests and defaults to a voice call', () => {
+  expect(parseComputerCommand('Tell me open WhatsApp Search a name starting with Suzuki and is there is anyone then just make a call'))
+    .toEqual({ target: 'WhatsApp', chat: 'Suzuki', whatsappCall: 'voice' });
+  expect(parseComputerCommand('Open WhatsApp and find Suzuki and call'))
+    .toEqual({ target: 'WhatsApp', chat: 'Suzuki', whatsappCall: 'voice' });
+  expect(parseComputerCommand('Search WhatsApp for Suzuki and call'))
+    .toEqual({ target: 'WhatsApp', chat: 'Suzuki', whatsappCall: 'voice' });
+  expect(parseComputerCommand('Open WhatsApp search Suzuki then make a video call'))
+    .toEqual({ target: 'WhatsApp', chat: 'Suzuki', whatsappCall: 'video' });
+  expect(parseComputerCommand('Call Suzuki on WhatsApp'))
+    .toEqual({ target: 'WhatsApp', chat: 'Suzuki', whatsappCall: 'voice' });
+  expect(parseComputerCommand('WhatsApp video call Suzuki'))
+    .toEqual({ target: 'WhatsApp', chat: 'Suzuki', whatsappCall: 'video' });
+  expect(parseComputerCommand('Susu tea Kalacker in wast app voice call'))
+    .toEqual({ target: 'WhatsApp', chat: 'Susu tea Kalacker', whatsappCall: 'voice' });
+  expect(parseComputerCommand('Susu tea Kalacker in WhatsApp video call'))
+    .toEqual({ target: 'WhatsApp', chat: 'Susu tea Kalacker', whatsappCall: 'video' });
+  expect(parseComputerCommand('Susu tea Kalacker in WhatsApp call'))
+    .toEqual({ target: 'WhatsApp', chat: 'Susu tea Kalacker', whatsappCall: 'voice' });
+  // A phone number given with the exact chat name does not pollute the name;
+  // the call still searches by name (exactly one match, after confirmation).
+  expect(parseComputerCommand('Susu tea Kalacker in wast app voice call +91 8999428859'))
+    .toEqual({ target: 'WhatsApp', chat: 'Susu tea Kalacker', whatsappCall: 'voice' });
+  expect(parseComputerCommand('Susu tea Kalacker in wast app voice call +91 89994 28859'))
+    .toEqual({ target: 'WhatsApp', chat: 'Susu tea Kalacker', whatsappCall: 'voice' });
+  expect(parseComputerCommand('+91 89994 28859 number of Susu tea Kalacker in wast app voice call'))
+    .toEqual({ target: 'WhatsApp', chat: 'Susu tea Kalacker', whatsappCall: 'voice' });
+  // A number alone is not a chat name.
+  expect(parseComputerCommand('+91 8999428859 in WhatsApp voice call')).toBeNull();
+  // Without WhatsApp named, a bare name is not assumed to be a FaceTime recipient.
+  expect(parseComputerCommand('Call Suzuki')).toBeNull();
+  expect(parseComputerCommands('Open WhatsApp and find Suzuki and call'))
+    .toEqual([{ target: 'WhatsApp', chat: 'Suzuki', whatsappCall: 'voice' }]);
+});
+
+test('searches WhatsApp and starts the confirmed call locally, never on cancel', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const callWhatsAppChat = jest.fn(async () => 'called');
+  NativeModules.OmiSecureStore = { callWhatsAppChat };
+  jest.mocked(loadProviders).mockResolvedValueOnce([]);
+  const app = await mount();
+  try {
+    await draft(app, 'Open WhatsApp and find Suzuki and call');
+    await press(app, 'Send message');
+    expect(callWhatsAppChat).not.toHaveBeenCalled();
+    await press(app, 'Cancel permission');
+    expect(callWhatsAppChat).not.toHaveBeenCalled();
+
+    await draft(app, 'Open WhatsApp and find Suzuki and call');
+    await press(app, 'Send message');
+    await press(app, 'Allow permission');
+    expect(callWhatsAppChat).toHaveBeenCalledWith('Suzuki', 'voice');
+    expect(askProvider).not.toHaveBeenCalled();
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Open WhatsApp and find Suzuki and call'].at(-1))
+      .toMatchObject({ role: 'assistant', text: 'Started the WhatsApp voice call for “Suzuki”.' });
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('reports that no WhatsApp call was placed when the search is ambiguous', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const callWhatsAppChat = jest.fn(async () => 'ambiguous');
+  NativeModules.OmiSecureStore = { callWhatsAppChat };
+  jest.mocked(loadProviders).mockResolvedValueOnce([]);
+  const app = await mount();
+  try {
+    await draft(app, 'WhatsApp video call Suzuki');
+    await press(app, 'Send message');
+    await press(app, 'Allow permission');
+    expect(callWhatsAppChat).toHaveBeenCalledWith('Suzuki', 'video');
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['WhatsApp video call Suzuki'].at(-1)?.text)
+      .toContain('so no call was placed');
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('opens a named WhatsApp chat locally after approval even without a model', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const openWhatsAppChat = jest.fn(async () => 'opened');
+  NativeModules.OmiSecureStore = { openWhatsAppChat };
+  jest.mocked(loadProviders).mockResolvedValueOnce([]);
+  const app = await mount();
+  try {
+    await draft(app, 'Open Alex Rivera’s WhatsApp chat');
+    await press(app, 'Send message');
+    expect(openWhatsAppChat).not.toHaveBeenCalled();
+    await press(app, 'Allow permission');
+    expect(openWhatsAppChat).toHaveBeenCalledWith('Alex Rivera');
+    expect(askProvider).not.toHaveBeenCalled();
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Open Alex Rivera’s WhatsApp chat'].at(-1))
+      .toMatchObject({ role: 'assistant', text: 'Opened the WhatsApp chat for “Alex Rivera”.' });
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('WhatsApp drafts preserve the message and only reuse numbers from user requests', () => {
+  expect(parseWhatsAppDraft('Send “Ask Sam to call & text me + later 😊” to +1 (202) 555-0123 on WhatsApp'))
+    .toEqual({ phone: '12025550123', message: 'Ask Sam to call & text me + later 😊' });
+  expect(parseWhatsAppDraft('Send a WhatsApp message to +1 202 555 0123: Hi!'))
+    .toEqual({ phone: '12025550123', message: 'Hi!' });
+  expect(parseWhatsAppDraft('send a massage', [
+    { role: 'user', text: 'Send a greeting to +1 202 555 0123 on WhatsApp' },
+    { role: 'assistant', text: 'Try a different number, +1 202 555 0199.' },
+  ])).toEqual({ phone: '12025550123', message: undefined });
+  expect(parseWhatsAppDraft('Send “Hi” to +1 202 555 0123 or +1 202 555 0199 on WhatsApp')?.phone).toBeUndefined();
+  expect(parseWhatsAppDraft('Write about WhatsApp')).toBeNull();
+});
+
+test('routes a dictated WhatsApp greeting and a recipient correction locally', () => {
+  const request = 'open wast app and send message a rendom massage to Sam';
+  const message = 'Hi! Hope your day is going well.';
+  expect(parseWhatsAppSend(request)).toEqual({ recipient: 'Sam', message });
+  const history = [
+    { role: 'user' as const, text: request },
+    { role: 'assistant' as const, text: 'WhatsApp couldn’t verify a single chat for “Sam”. Try its exact chat name.' },
+  ];
+  expect(parseWhatsAppSend('Alex Rivera', history)).toEqual({ recipient: 'Alex Rivera', message });
+  expect(parseWhatsAppSend('Alex Rivera', [{ role: 'assistant', text: request }])).toBeNull();
+  expect(parseWhatsAppSend('Alex Rivera', [history[0], { role: 'assistant', text: 'Submitted the message.' }])).toBeNull();
+});
+
+test('recognizes local file navigation and encodes web searches', () => {
+  expect(parseComputerCommand('Open Downloads')).toEqual({ target: '', path: '~/Downloads', reveal: false });
+  expect(parseComputerCommand('Reveal file README.md in Finder')).toEqual({ target: '', path: 'README.md', reveal: true });
+  expect(parseComputerCommand('Open file "~/Desktop/my notes.txt"')).toEqual({ target: '', path: '~/Desktop/my notes.txt', reveal: false });
+  expect(parseComputerCommand('Open file ../outside.txt')).toBeNull();
+  expect(parseComputerCommand('Search the web for Swift & macOS')).toEqual({ target: '', search: 'Swift & macOS', url: 'https://www.google.com/search?q=Swift%20%26%20macOS' });
+});
+
+test('keeps quoted paths intact and rejects partly understood action sequences', () => {
+  expect(parseComputerCommands('Open folder "~/Downloads/Notes then open Mail"')).toEqual([
+    { target: '', path: '~/Downloads/Notes then open Mail', reveal: false },
+  ]);
+  expect(parseComputerCommands('Open TextEdit then open an unknown task')).toEqual([]);
+});
+
+test('runs a sequence of local commands without a model and preserves completed results if one fails', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const openComputerTarget = jest.fn(async () => true);
+  const openLocalItem = jest.fn(async () => { throw new Error('Folder is unavailable.'); });
+  NativeModules.OmiSecureStore = {
+    openComputerTarget,
+    openLocalItem,
+    getPreference: jest.fn(async key => key === 'computerAccessMode' ? 'ask-sensitive' : null),
+  };
+  jest.mocked(loadProviders).mockResolvedValueOnce([]);
+  const app = await mount();
+  try {
+    await draft(app, 'Open TextEdit then open Downloads then open Calculator');
+    await press(app, 'Send message');
+    expect(openComputerTarget.mock.calls).toEqual([['TextEdit', '']]);
+    expect(openLocalItem).toHaveBeenCalledWith('~/Downloads', false);
+    expect(askProvider).not.toHaveBeenCalled();
+    const saved = jest.mocked(saveLocalHistory).mock.lastCall?.[0];
+    expect(saved?.conversations[saved.tasks[0]].at(-1)?.text).toBe('Opened TextEdit.\n\nFolder is unavailable.');
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('routes searches and tab commands to the requested browser', () => {
+  expect(parseComputerCommand('Open apple.com in Safari')).toEqual({ target: 'Safari', url: 'https://apple.com' });
+  expect(parseComputerCommand('Search Chrome for Swift & macOS')).toEqual({ target: 'Google Chrome', search: 'Swift & macOS', url: 'https://www.google.com/search?q=Swift%20%26%20macOS' });
+  expect(parseComputerCommand('Search for Swift in Safari')).toEqual({ target: 'Safari', search: 'Swift', url: 'https://www.google.com/search?q=Swift' });
+  expect(parseComputerCommand('Could you open a new tab in Safari?')).toEqual({ target: 'Safari', tabAction: 'new' });
+  expect(parseComputerCommand('Next tab in Chrome')).toEqual({ target: 'Google Chrome', tabAction: 'next' });
+  expect(parseComputerCommand('Switch to the previous tab in Safari')).toEqual({ target: 'Safari', tabAction: 'previous' });
+  expect(parseComputerCommand('How many tabs are open in Chrome?')).toEqual({ target: 'Google Chrome', tabAction: 'count' });
+  expect(parseComputerCommands('Count the tabs in Chrome and Safari')).toEqual([
+    { target: 'Google Chrome', tabAction: 'count' }, { target: 'Safari', tabAction: 'count' },
+  ]);
+});
+
+test('counts both browsers concurrently and keeps the result if one browser fails', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  let resolveChrome!: (count: number) => void;
+  const chrome = new Promise<number>(resolve => { resolveChrome = resolve; });
+  const controlBrowserTabs = jest.fn((browser: string) => browser === 'Google Chrome'
+    ? chrome : Promise.reject(new Error('Safari needs Automation permission.')));
+  NativeModules.OmiSecureStore = {
+    controlBrowserTabs,
+    getPreference: jest.fn(async key => key === 'computerAccessMode' ? 'ask-sensitive' : null),
+  };
+  const app = await mount();
+  try {
+    await draft(app, 'Count tabs in Chrome and Safari');
+    await press(app, 'Send message');
+    expect(controlBrowserTabs.mock.calls).toEqual([['Google Chrome', 'count'], ['Safari', 'count']]);
+    await act(async () => resolveChrome(1));
+    expect(askProvider).not.toHaveBeenCalled();
+    const saved = jest.mocked(saveLocalHistory).mock.lastCall?.[0];
+    expect(saved?.conversations[saved.tasks[0]].at(-1)?.text)
+      .toBe('Google Chrome has 1 tab in its front window.\n\nSafari needs Automation permission.');
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('explains Plan mode immediately for a WhatsApp call', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const callWhatsAppChat = jest.fn();
+  NativeModules.OmiSecureStore = { callWhatsAppChat };
+  const app = await mount();
+  try {
+    await press(app, 'Add to composer');
+    await press(app, 'Plan');
+    await draft(app, 'Open WhatsApp and find Suzuki and call');
+    await press(app, 'Send message');
+    expect(callWhatsAppChat).not.toHaveBeenCalled();
+    expect(askProvider).not.toHaveBeenCalled();
+    const saved = jest.mocked(saveLocalHistory).mock.lastCall?.[0];
+    expect(saved?.conversations[saved.tasks[0]].at(-1)?.text).toMatch(/Switch to Ask/);
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('browser tab commands go to the native browser bridge without a model', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const controlBrowserTabs = jest.fn(async () => 2);
+  NativeModules.OmiSecureStore = { controlBrowserTabs };
+  jest.mocked(loadProviders).mockResolvedValueOnce([]);
+  const app = await mount();
+  try {
+    await draft(app, 'Next tab in Safari');
+    await press(app, 'Send message');
+    expect(controlBrowserTabs).not.toHaveBeenCalled();
+    await press(app, 'Allow permission');
+    expect(controlBrowserTabs).toHaveBeenCalledWith('Safari', 'next');
+    expect(askProvider).not.toHaveBeenCalled();
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Next tab in Safari'].at(-1)?.text).toBe('Switched to the next tab in Safari.');
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('a named browser overrides Omi’s preferred browser for that request', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const openComputerTarget = jest.fn(async () => true);
+  NativeModules.OmiSecureStore = {
+    openComputerTarget,
+    getPreference: jest.fn(async key => key === 'preferredBrowser' ? 'Safari' : key === 'computerAccessMode' ? 'ask-sensitive' : null),
+  };
+  const app = await mount();
+  try {
+    await draft(app, 'Open https://example.com');
+    await press(app, 'Send message');
+    await draft(app, 'Open example.com in Chrome');
+    await press(app, 'Send message');
+    expect(openComputerTarget.mock.calls).toEqual([['Safari', 'https://example.com'], ['Google Chrome', 'https://example.com']]);
+    expect(askProvider).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('Ask carries out a workspace creation request after approval and Plan stays read-only', async () => {
+  const app = await mount();
+  jest.mocked(askProvider).mockResolvedValue('Example result');
+  try {
+    await draft(app, 'Could you please build a website for my science club?');
+    await press(app, 'Send message');
+    expect(askProvider).not.toHaveBeenCalled();
+    await press(app, 'Allow permission');
+    expect(jest.mocked(askProvider).mock.lastCall?.[3]).toBe('Code');
+    await press(app, 'Add to composer');
+    await press(app, 'Plan');
+    await draft(app, 'Build a website for my science club');
+    await press(app, 'Send message');
+    await press(app, 'Allow permission');
+    expect(jest.mocked(askProvider).mock.lastCall?.[3]).toBe('Plan');
+  } finally {
+    await act(async () => app.unmount());
+  }
+});
+
+test('creates a requested text file with no model configured', async () => {
+  const previousStore = NativeModules.OmiSecureStore;
+  const createWorkspaceFile = jest.fn(async () => '/tmp/chosen/notes.txt');
+  const selectWorkspace = jest.fn(async () => '/tmp/chosen');
+  NativeModules.OmiSecureStore = { createWorkspaceFile, selectWorkspace };
+  jest.mocked(loadProviders).mockResolvedValueOnce([]);
+  jest.mocked(loadWorkspaces).mockResolvedValueOnce([]);
+  const app = await mount();
+  try {
+    await draft(app, 'Make a new file named "notes.txt" with the text Hello!');
+    await press(app, 'Send message');
+    expect(selectWorkspace).toHaveBeenCalledTimes(1);
+    expect(createWorkspaceFile).not.toHaveBeenCalled();
+    await press(app, 'Allow permission');
+    expect(createWorkspaceFile).toHaveBeenCalledWith('/tmp/chosen', 'notes.txt', 'Hello!');
+    expect(askProvider).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previousStore;
+  }
+});
+
+test('creates a folder directly from Ask mode after approval', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const createWorkspaceFolder = jest.fn(async () => '/tmp/my-project/Meeting notes');
+  NativeModules.OmiSecureStore = { createWorkspaceFolder };
+  const app = await mount();
+  try {
+    await draft(app, 'Please create a folder called Meeting notes.');
+    await press(app, 'Send message');
+    expect(createWorkspaceFolder).not.toHaveBeenCalled();
+    await press(app, 'Allow permission');
+    expect(createWorkspaceFolder).toHaveBeenCalledWith('/tmp/my-project', 'Meeting notes');
+    expect(askProvider).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('Finder actions use the selected workspace without calling a model', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const openLocalItem = jest.fn(async () => true);
+  NativeModules.OmiSecureStore = { openLocalItem };
+  const app = await mount();
+  try {
+    await draft(app, 'Reveal file README.md in Finder');
+    await press(app, 'Send message');
+    expect(openLocalItem).not.toHaveBeenCalled();
+    await press(app, 'Allow permission');
+    expect(openLocalItem).toHaveBeenCalledWith('/tmp/my-project/README.md', true);
+    expect(askProvider).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('a WhatsApp request works without a model and previews the recipient and message before opening the draft', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const openWhatsAppDraft = jest.fn(async () => true);
+  NativeModules.OmiSecureStore = { openWhatsAppDraft, getPreference: jest.fn(async key => key === 'computerAccessMode' ? 'full-access' : null) };
+  jest.mocked(loadProviders).mockResolvedValueOnce([]);
+  const app = await mount();
+  const prompt = 'Draft “Hello!” to +1 202 555 0123 on WhatsApp';
+  try {
+    await draft(app, 'send a massage');
+    await press(app, 'Send message');
+    expect(openWhatsAppDraft).not.toHaveBeenCalled();
+    expect(askProvider).not.toHaveBeenCalled();
+    await draft(app, prompt);
+    await press(app, 'Send message');
+    expect(openWhatsAppDraft).not.toHaveBeenCalled();
+    expect(app.root.findAll(node => node.props.children === 'To +12025550123\n\nHello!').length).toBeGreaterThan(0);
+    await press(app, 'Cancel permission');
+    expect(openWhatsAppDraft).not.toHaveBeenCalled();
+    await draft(app, prompt);
+    await press(app, 'Send message');
+    await press(app, 'Allow permission');
+    expect(openWhatsAppDraft).toHaveBeenCalledWith('12025550123', 'Hello!');
+    expect(askProvider).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('parses app commands with a named control and a text entry step', () => {
+  expect(parseAppAction('In Calculator, click “7”')).toEqual({ app: 'Calculator', control: '7' });
+  expect(parseAppAction('Type “Hello” in TextEdit')).toEqual({ app: 'TextEdit', text: 'Hello' });
+  expect(parseAppAction('In Messages, click “Compose” then type “Hello” and send')).toEqual({ app: 'Messages', control: 'Compose', text: 'Hello', submit: 'Send' });
+  expect(parseAppAction('How do I click “7” in Calculator?')).toBeNull();
+});
+
+test('named WhatsApp sends and generic app commands require confirmation even in Full access', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const sendWhatsAppMessage = jest.fn(async () => 'Submitted to Alex Rivera.');
+  const runAppAction = jest.fn(async () => 'Clicked “7” in Calculator.');
+  NativeModules.OmiSecureStore = { sendWhatsAppMessage, runAppAction, getPreference: jest.fn(async key => key === 'computerAccessMode' ? 'full-access' : null) };
+  jest.mocked(loadProviders).mockResolvedValueOnce([]);
+  const app = await mount();
+  try {
+    await draft(app, 'Send “Hello!” to Alex Rivera in wast app');
+    await press(app, 'Send message');
+    expect(sendWhatsAppMessage).not.toHaveBeenCalled();
+    await press(app, 'Allow permission');
+    expect(sendWhatsAppMessage).toHaveBeenCalledWith('Alex Rivera', 'Hello!');
+    await draft(app, 'In Calculator, click “7”');
+    await press(app, 'Send message');
+    expect(runAppAction).not.toHaveBeenCalled();
+    await press(app, 'Allow permission');
+    expect(runAppAction).toHaveBeenCalledWith('Calculator', '7', '', '');
+    expect(askProvider).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
 });

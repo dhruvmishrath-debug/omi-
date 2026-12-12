@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "Omi Companion",
+    "slug": "omi-companion",
+    "version": "0.0.1",
+    "icon": "../../assets/omi-app-icon.png",
+    "platforms": ["android", "ios"],
+    "userInterfaceStyle": "dark",
+    "android": {
+      "package": "com.omi.companion",
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "plugins": [
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
+      ["expo-camera", { "recordAudioAndroid": false }]
+    ]
+  }
+}
