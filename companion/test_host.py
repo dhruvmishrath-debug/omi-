@@ -4,8 +4,8 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
-from urllib.error import HTTPError
+from unittest.mock import MagicMock, Mock, patch
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from host import API, Host
@@ -64,6 +64,21 @@ class HostTest(unittest.TestCase):
             self.assertEqual(result["title"], "Existing")
         saved = self.request("/api/history", self.host.key)["conversations"]["Existing"]
         self.assertEqual([turn["text"] for turn in saved], ["Hello", "Follow up", "Here’s the reply."])
+
+    def test_model_request_wakes_ollama_and_retries_once(self):
+        reply = MagicMock()
+        reply.__enter__.return_value.read.return_value = b'{"message":{"content":"Omi is ready."}}'
+        with patch.object(self.host, "start_ollama", return_value=True) as start, \
+             patch("host.urlopen", side_effect=[URLError("stopped"), reply]) as request:
+            self.assertEqual(self.host.model_reply([{"role": "user", "content": "hello"}]), "Omi is ready.")
+        start.assert_called_once_with()
+        self.assertEqual(request.call_count, 2)
+
+    def test_model_request_explains_when_ollama_cannot_start(self):
+        with patch.object(self.host, "start_ollama", return_value=False):
+            with patch("host.urlopen", side_effect=URLError("stopped")):
+                with self.assertRaisesRegex(ValueError, "Ollama isn’t responding on this computer"):
+                    self.host.model_reply([{"role": "user", "content": "hello"}])
 
     def test_workspace_modes_follow_host_permissions(self):
         self.host.workspace = Path(self.directory.name)

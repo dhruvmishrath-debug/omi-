@@ -139,8 +139,54 @@ class Host:
                 return json.load(reply)["message"]["content"]
         except HTTPError as error:
             raise ValueError(f"Ollama returned HTTP {error.code}. Check that {self.model} is installed.") from error
-        except (URLError, TimeoutError) as error:
-            raise ValueError("Could not reach Ollama on this computer. Open Ollama and try again.") from error
+        except URLError as error:
+            if not self.start_ollama():
+                raise ValueError("Ollama isn’t responding on this computer. Open Ollama and try again.") from error
+            try:
+                with urlopen(req, timeout=75) as reply:
+                    return json.load(reply)["message"]["content"]
+            except HTTPError as retry_error:
+                raise ValueError(f"Ollama returned HTTP {retry_error.code}. Check that {self.model} is installed.") from retry_error
+            except (URLError, TimeoutError) as retry_error:
+                raise ValueError("Ollama started but still isn’t responding. Try again in a moment.") from retry_error
+        except TimeoutError as error:
+            raise ValueError("Ollama took too long to respond. Try again when the model has finished loading.") from error
+
+    def start_ollama(self):
+        """Wake the local Ollama app if the paired computer has it installed."""
+        if sys.platform == "darwin":
+            command = ["open", "-ga", "Ollama"]
+        elif sys.platform == "win32":
+            executable = shutil.which("ollama")
+            if not executable:
+                return False
+            try:
+                subprocess.Popen([executable, "serve"], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except OSError:
+                pass
+            command = None
+        else:
+            return False
+
+        if command:
+            try:
+                subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               stdin=subprocess.DEVNULL, timeout=5, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+
+        deadline = time.monotonic() + 12
+        version = Request("http://127.0.0.1:11434/api/version")
+        while time.monotonic() < deadline:
+            try:
+                with urlopen(version, timeout=0.75) as response:
+                    if response.status == 200:
+                        return True
+            except (URLError, TimeoutError, OSError):
+                time.sleep(0.3)
+        return False
 
     def workspace_chat(self, mode, messages, prompt):
         agent_mode = "companion-plan" if mode == "Plan" else "companion-code"

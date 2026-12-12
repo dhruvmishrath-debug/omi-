@@ -45,13 +45,13 @@ Run that command from the Omi project directory. If a host is already running on
 
 ## Start the host
 
-Open the Omi project folder on macOS or Windows and start Ollama with an installed model. Python 3.9 or later is required.
+Open the Omi project folder on macOS or Windows and install Ollama with a model. The host starts the Ollama app when the first chat request finds its server stopped. Python 3.9 or later is required.
 
 ```sh
 python3 companion/host.py --model llama3.2:3b
 ```
 
-On Windows, use `py -3` in place of `python3`. On your Mac, use `--model omi-local:v1` if you already installed that model. To use the Windows desktop preview, open `http://127.0.0.1:8765` in your browser and enter the pairing key from the host terminal. The host keeps the key in memory and creates a new one on each start.
+On Windows, use `py -3` in place of `python3`. On your Mac, use `--model omi-local:v1` if you installed that model. Keep the chosen model installed; Omi can start Ollama, but it does not download model weights automatically. To use the Windows desktop preview, open `http://127.0.0.1:8765` in your browser and enter the pairing key from the host terminal. The host keeps the key in memory and creates a new one on each start.
 
 The Mac host reads chat history from the native Omi app. The companion and Windows preview save their follow-ups in a separate local history file, which both can read. The Mac app shows companion messages alongside its own history. Each source keeps its own local file. On Windows you can also supply `--history /path/to/omi-export.json` to read an exported Omi chat history.
 
