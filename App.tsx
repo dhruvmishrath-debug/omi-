@@ -13,6 +13,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useColorScheme,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -35,6 +36,62 @@ type ComputerCommand = { target: string; url?: string; confirmation?: string; ch
 const BROWSER_OPTIONS: readonly BrowserPreference[] = ['system', 'Google Chrome', 'Safari'];
 type MiniCommand = { action: string; id?: string; text?: string; mode?: string; approvalId?: number; chat?: string; attachments?: Attachment[]; access?: ComputerAccessMode; tool?: string };
 type ComposerMenu = 'model' | 'add' | 'branch' | 'chat' | 'access' | null;
+type ThemeMode = 'system' | 'light' | 'dark' | 'night';
+type ResolvedTheme = Exclude<ThemeMode, 'system'>;
+let activeTheme: ResolvedTheme = 'dark';
+
+function themedStyle(style: unknown): unknown {
+  if (!style || typeof style !== 'object' || Array.isArray(style)) return style;
+  const palette = activeTheme === 'night'
+    ? { app: '#191714', sidebar: '#151310', panel: '#211E19', raised: '#29251F', border: '#39342C', text: '#F1EDE6', secondary: '#B8B0A5', muted: '#898176', warm: '#33291F', accent: '#D9A66F' }
+    : { app: '#F6F5F2', sidebar: '#EEEDE9', panel: '#FFFFFF', raised: '#F2F1EE', border: '#DDDAD4', text: '#242320', secondary: '#5F5D58', muted: '#77746F', warm: '#F3E9DD', accent: '#8D592D' };
+  if (activeTheme === 'dark') return style;
+  const source = style as Record<string, unknown>;
+  const output: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value !== 'string' || !/^(#|rgba?\()/i.test(value)) { output[key] = value; continue; }
+    if (key === 'backgroundColor' && /^rgba?\(\s*0\s*,\s*0\s*,\s*0/i.test(value)) {
+      output[key] = activeTheme === 'light' ? 'rgba(0,0,0,0.38)' : value;
+    } else if (key === 'borderColor' || key === 'borderTopColor' || key === 'borderBottomColor') {
+      output[key] = palette.border;
+    } else if (key === 'color' || key === 'placeholderTextColor') {
+      const match = value.match(/^#([\da-f]{6})$/i);
+      if (!match) { output[key] = palette.secondary; continue; }
+      const rgb = [0, 2, 4].map(offset => parseInt(match[1].slice(offset, offset + 2), 16));
+      const chroma = Math.max(...rgb) - Math.min(...rgb);
+      output[key] = chroma > 55
+        ? (rgb[0] > rgb[1] * 1.25 && rgb[0] > rgb[2] * 1.2 ? (activeTheme === 'night' ? '#FF9689' : '#AE3C32') : palette.accent)
+        : (Math.max(...rgb) > 205 || Math.max(...rgb) < 75 ? palette.text : palette.secondary);
+    } else if (key === 'backgroundColor') {
+      if (activeTheme === 'night') {
+        const match = value.match(/^#([\da-f]{6})$/i);
+        if (!match) output[key] = '#29251F';
+        else {
+          const rgb = [0, 2, 4].map(offset => parseInt(match[1].slice(offset, offset + 2), 16));
+          const luminance = (rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722) / 255;
+          const chroma = Math.max(...rgb) - Math.min(...rgb);
+          const hex = `#${match[1].toUpperCase()}`;
+          const surface = activeTheme === 'night'
+            ? ({ '#1B1B1B': '#191714', '#191919': '#151310', '#151515': '#151310', '#222222': '#211E19', '#232323': '#211E19', '#242424': '#29251F', '#252525': '#29251F', '#262626': '#29251F', '#292929': '#302B24', '#303030': '#302B24' } as Record<string, string>)[hex]
+            : ({ '#1B1B1B': '#F6F5F2', '#191919': '#EEEDE9', '#151515': '#EAE9E5', '#222222': '#FFFFFF', '#232323': '#FFFFFF', '#242424': '#F7F6F3', '#252525': '#F2F1EE', '#262626': '#F2F1EE', '#292929': '#ECEAE6', '#303030': '#E8E6E1' } as Record<string, string>)[hex];
+          output[key] = chroma > 42 ? palette.warm : surface || (luminance < 0.12 ? palette.app : luminance < 0.24 ? palette.sidebar : luminance < 0.43 ? palette.panel : palette.raised);
+        }
+      } else {
+        const match = value.match(/^#([\da-f]{6})$/i);
+        if (!match) output[key] = '#FFFFFF';
+        else {
+          const rgb = [0, 2, 4].map(offset => parseInt(match[1].slice(offset, offset + 2), 16));
+          const luminance = (rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722) / 255;
+          const chroma = Math.max(...rgb) - Math.min(...rgb);
+          const hex = `#${match[1].toUpperCase()}`;
+          const surface = ({ '#1B1B1B': '#F6F5F2', '#191919': '#EEEDE9', '#151515': '#EAE9E5', '#222222': '#FFFFFF', '#232323': '#FFFFFF', '#242424': '#F7F6F3', '#252525': '#F2F1EE', '#262626': '#F2F1EE', '#292929': '#ECEAE6', '#303030': '#E8E6E1' } as Record<string, string>)[hex];
+          output[key] = chroma > 42 ? palette.warm : surface || (luminance < 0.12 ? palette.app : luminance < 0.24 ? palette.sidebar : luminance < 0.43 ? palette.panel : palette.raised);
+        }
+      }
+    } else output[key] = value;
+  }
+  return output;
+}
 
 const WORK_STARTERS = [
   { id: 'documents', label: 'Document', prompt: 'Create a document in the workspace about ' },
@@ -64,6 +121,10 @@ const EMPTY_HISTORY = { tasks: [], conversations: {}, archivedTasks: [] };
 
 function App() {
   const { width: windowWidth } = useWindowDimensions();
+  const systemColorScheme = useColorScheme();
+  const [themeMode, setThemeMode] = useState<ThemeMode>('system');
+  const resolvedTheme: ResolvedTheme = themeMode === 'system' ? (systemColorScheme === 'light' ? 'light' : 'dark') : themeMode;
+  activeTheme = resolvedTheme;
   const narrowWindow = windowWidth < 850;
   const [screen, setScreen] = useState<Screen>('home');
   const [panel, setPanel] = useState<Panel>('Chat');
@@ -99,7 +160,7 @@ function App() {
     resolve?.(allowed);
   };
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
-  const pendingReply = useRef<{ task: string } | null>(null);
+  const pendingReply = useRef<{ task: string; controller: AbortController } | null>(null);
   const [respondingTask, setRespondingTask] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -183,8 +244,8 @@ function App() {
   useEffect(() => {
     const store = NativeModules.OmiSecureStore;
     store?.getLaunchAtLogin?.().then((enabled: boolean) => setLaunchAtLogin(Boolean(enabled))).catch(() => {});
-    if (store?.getPreference) Promise.all(['defaultMode', 'compactSidebar', 'rememberPreferences', 'customInstructions', 'notifications', 'osNotifications', 'computerAccessMode', 'collaborativeMode', 'preferredBrowser'].map(key => store.getPreference(key))).then(values => {
-      const [savedMode, compact, memory, instructions, notify, osNotify, computerAccess, collaboration, browser] = values;
+    if (store?.getPreference) Promise.all(['defaultMode', 'compactSidebar', 'rememberPreferences', 'customInstructions', 'notifications', 'osNotifications', 'computerAccessMode', 'collaborativeMode', 'preferredBrowser', 'themeMode'].map(key => store.getPreference(key))).then(values => {
+      const [savedMode, compact, memory, instructions, notify, osNotify, computerAccess, collaboration, browser, theme] = values;
       if (savedMode) setDefaultMode(savedMode);
       if (compact) setCompactSidebar(compact === 'true');
       if (memory) setRememberPreferences(memory === 'true');
@@ -194,6 +255,7 @@ function App() {
       if (computerAccess === 'ask-every-time' || computerAccess === 'ask-sensitive' || computerAccess === 'full-access') setComputerAccessMode(computerAccess);
       if (collaboration) setCollaborativeMode(collaboration === 'true');
       if (browser === 'Google Chrome' || browser === 'Safari') setPreferredBrowser(browser);
+      if (theme === 'system' || theme === 'light' || theme === 'dark' || theme === 'night') setThemeMode(theme);
     }).catch(() => {});
     Promise.all([loadProviders(), getDefaultProvider()]).then(([saved, defaultId]) => {
       setProviders(saved);
@@ -373,9 +435,26 @@ function App() {
       .then(() => setHistoryError(''), () => setHistoryError('Omi could not save the latest chat changes on this Mac.'));
   };
 
-  const forgetReply = () => {
+  const forgetReply = (cancel = false) => {
+    const active = pendingReply.current;
+    if (cancel && active) {
+      active.controller.abort();
+      void NativeModules.OmiSecureStore?.cancelCodingTask?.();
+    }
     pendingReply.current = null;
     setRespondingTask(null);
+  };
+
+  const stopMessage = () => {
+    const active = pendingReply.current;
+    if (!active) return;
+    forgetReply(true);
+    updateHistory(current => {
+      const turns = current.conversations[active.task] ?? [];
+      if (turns.at(-1)?.role !== 'user') return current;
+      return { ...current, conversations: { ...current.conversations, [active.task]: [...turns, { role: 'assistant', text: 'Stopped by you.', timestamp: Date.now() }] } };
+    });
+    setMascotOutcome({ id: ++mascotOutcomeId.current, kind: 'cancelled' });
   };
 
   const deleteChat = (task: string) => {
@@ -383,7 +462,7 @@ function App() {
     Alert.alert('Delete chat?', `“${task}” and its messages will be permanently removed from Omi on this Mac.`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete Chat', style: 'destructive', onPress: () => {
-        if (pendingReply.current?.task === task) forgetReply();
+        if (pendingReply.current?.task === task) forgetReply(true);
         if (miniTask === task) { setMiniTask(null); setMiniReply(null); }
         if (selectedTask === task) {
           setSelectedTask(null);
@@ -424,7 +503,7 @@ function App() {
         title = `${baseTitle} (${suffix})`;
       }
     }
-    const request = { task: title };
+    const request = { task: title, controller: new AbortController() };
     pendingReply.current = request;
     const previous = task && Object.hasOwn(historyRef.current.conversations, task) ? historyRef.current.conversations[task] : EMPTY_MESSAGES;
     const visibleText = files.length ? `${value}\n\nAttachments: ${files.map(file => file.name).join(', ')}` : value;
@@ -665,7 +744,7 @@ function App() {
         const runMember = (member: ProviderConfig, index: number) => askProvider(member, [
           ...requestTurns,
           { role: 'user', text: 'Your assignment within the Omi team: ' + assignments[index % assignments.length] + ' Treat this as analysis. Do not modify files or claim to have run checks.' },
-        ], '', 'Plan');
+        ], '', 'Plan', [], request.controller.signal);
         const results: PromiseSettledResult<string>[] = new Array(team.length);
         const remote = team.map((member, index) => ({ member, index })).filter(({ member }) => !['Ollama', 'llama.cpp', 'OpenCode CLI'].includes(member.kind));
         const local = team.map((member, index) => ({ member, index })).filter(({ member }) => ['Ollama', 'llama.cpp', 'OpenCode CLI'].includes(member.kind));
@@ -705,7 +784,7 @@ function App() {
           successfulCount < team.length ? `\n${team.length - successfulCount} provider(s) could not respond; do not claim that every model contributed.` : '',
         ].filter(Boolean).join('\n\n');
         try {
-          reply = await askProvider(provider, [...requestTurns, { role: 'user', text: synthesisPrompt }], '', 'Plan');
+          reply = await askProvider(provider, [...requestTurns, { role: 'user', text: synthesisPrompt }], '', 'Plan', [], request.controller.signal);
         } catch (error) {
           const fallback = results.find(result => result.status === 'fulfilled');
           if (!fallback) throw error;
@@ -713,8 +792,8 @@ function App() {
         }
       } else {
         reply = contents.length
-          ? await askProvider(provider, requestTurns, workspace, requestMode, contents)
-          : await askProvider(provider, requestTurns, workspace, requestMode);
+          ? await askProvider(provider, requestTurns, workspace, requestMode, contents, request.controller.signal)
+          : await askProvider(provider, requestTurns, workspace, requestMode, [], request.controller.signal);
       }
       finish(reply);
       if (pendingReply.current === request && notifications && osNotifications) {
@@ -1191,6 +1270,8 @@ function App() {
           <SettingsScreen
             selected={settingsTab}
             onSelect={setSettingsTab}
+            themeMode={themeMode}
+            onThemeMode={value => { setThemeMode(value); activeTheme = value === 'system' ? (systemColorScheme === 'light' ? 'light' : 'dark') : value; savePreference('themeMode', value); }}
             compact={narrowWindow}
             notifications={notifications}
             setNotifications={setNotifications}
@@ -1202,7 +1283,7 @@ function App() {
             onClearHistory={() => Alert.alert('Clear conversation history?', 'This permanently removes all saved chats from Omi on this Mac.', [
               { text: 'Cancel', style: 'cancel' },
               { text: 'Clear history', style: 'destructive', onPress: () => {
-                forgetReply();
+                forgetReply(true);
                 updateHistory(() => EMPTY_HISTORY);
                 setSelectedTask(null);
                 setMiniTask(null);
@@ -1331,6 +1412,7 @@ function App() {
                   accessMode={computerAccessMode}
                   onAccessMode={setAccess}
                   sendDisabled={isResponding || !historyReady}
+                  stopAvailable={isResponding}
                   draft={draft}
                   setDraft={setDraft}
                   model={model}
@@ -1353,6 +1435,7 @@ function App() {
                     else nav(tool);
                   }}
                   onSend={() => { void sendMessage(); }}
+                  onStop={stopMessage}
                   modelOptions={providers.map(providerDisplayName)}
                   onSelectModel={item => { const chosen = providers.find(provider => item === providerDisplayName(provider)); if (chosen) void chooseDefaultProvider(chosen.id); else { setSettingsTab('Models'); nav('settings'); } }}
                 />
@@ -1460,7 +1543,7 @@ function FormattedMessage({ text }: { text: string }) {
   );
 }
 
-function Composer({ draft, setDraft, model, mode, setMode, menu, setMenu, listening, setListening, dictationError = '', onSend, modelOptions, onSelectModel, sendDisabled, accessMode, onAccessMode, attachments, pickingAttachments, onAttach, onRemoveAttachment, onChooseWorkspace, onStartWork, onOpenTool }: {
+function Composer({ draft, setDraft, model, mode, setMode, menu, setMenu, listening, setListening, dictationError = '', onSend, onStop, stopAvailable, modelOptions, onSelectModel, sendDisabled, accessMode, onAccessMode, attachments, pickingAttachments, onAttach, onRemoveAttachment, onChooseWorkspace, onStartWork, onOpenTool }: {
   draft: string;
   setDraft: (value: string) => void;
   model: string;
@@ -1472,6 +1555,8 @@ function Composer({ draft, setDraft, model, mode, setMode, menu, setMenu, listen
   setListening: () => void;
   dictationError?: string;
   onSend: () => void;
+  onStop: () => void;
+  stopAvailable: boolean;
   sendDisabled: boolean;
   accessMode: ComputerAccessMode;
   onAccessMode: (value: ComputerAccessMode) => void;
@@ -1574,7 +1659,9 @@ function Composer({ draft, setDraft, model, mode, setMode, menu, setMenu, listen
             <Animated.View style={{ transform: [{ scale: micPulse }] }}>
               <Pressable accessibilityRole="button" accessibilityLabel={listening ? 'Stop dictation' : 'Start dictation'} accessibilityState={{ checked: listening }} hitSlop={8} onPress={() => { void setListening(); }} style={({ pressed }) => [styles.voiceButton, listening && styles.voiceButtonActive, pressed && styles.pressed]}><Text style={[styles.voiceGlyph, listening && styles.voiceGlyphActive]}>🎙</Text></Pressable>
             </Animated.View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Send message" disabled={disabled} onPress={onSend} style={({ pressed }) => [styles.sendButton, disabled && styles.sendButtonDisabled, pressed && styles.pressed]}>{sendDisabled ? <ActivityIndicator size="small" color={COLORS.text} /> : <Text style={styles.sendGlyph}>↑</Text>}</Pressable>
+            {stopAvailable
+              ? <Pressable accessibilityRole="button" accessibilityLabel="Stop response" accessibilityHint="Cancels the active reply or coding task" onPress={onStop} style={({ pressed }) => [styles.sendButton, styles.stopButton, pressed && styles.pressed]}><Text style={styles.stopGlyph}>■</Text></Pressable>
+              : <Pressable accessibilityRole="button" accessibilityLabel="Send message" disabled={disabled} onPress={onSend} style={({ pressed }) => [styles.sendButton, disabled && styles.sendButtonDisabled, pressed && styles.pressed]}>{sendDisabled ? <ActivityIndicator size="small" color={COLORS.text} /> : <Text style={styles.sendGlyph}>↑</Text>}</Pressable>}
           </View>
         </View>
       </View>
@@ -1892,8 +1979,9 @@ function ImagesScreen({ provider, onConfigure, onApprove }: { provider?: Provide
   return <ScrollView style={styles.imagePage} contentContainerStyle={styles.pageBody}><Text style={styles.pageTitle}>Images</Text><Text style={styles.pageSubtitle}>Create an image from a description.</Text><View style={styles.imageComposer}><TextInput value={prompt} onChangeText={setPrompt} multiline placeholder="Describe the image you want to create" placeholderTextColor={COLORS.muted} style={styles.imagePrompt} /><Pressable style={styles.primaryButton} disabled={busy} onPress={() => { void create(); }}><Text style={styles.primaryButtonText}>{busy ? 'Creating…' : 'Create image'}</Text></Pressable></View>{status ? <Text style={styles.providerNotice}>{status}</Text> : null}{image ? <Image source={{ uri: image }} style={styles.generatedImage} resizeMode="contain" /> : <View style={styles.imageEmpty}><Text style={styles.imageEmptyIcon}>▧</Text><Text style={styles.cardTitle}>Generated images will appear here</Text><Text style={styles.cardBody}>Image generation is billed by the connected provider and may require separate API access.</Text><Pressable style={styles.secondaryButton} onPress={onConfigure}><Text style={styles.secondaryButtonText}>Configure OpenAI</Text></Pressable></View>}</ScrollView>;
 }
 
-function SettingsScreen({ selected, onSelect, compact, notifications, setNotifications, launchAtLogin, setLaunchAtLogin, osNotifications, setOsNotifications, listening, onToggleDictation, defaultMode, setDefaultMode, compactSidebar, setCompactSidebar, rememberPreferences, setRememberPreferences, customInstructions, setCustomInstructions, onPreference, onClearHistory, activeWorkspace, onPickWorkspace, workspaces, onChooseWorkspace, onRunReview, providers, defaultProviderId, onDefaultProvider, onSaveProvider, onRemoveProvider, history, archivedTasks, onRestoreArchived, onDeleteChat, canEditHistory, onImportHistory, computerAccessMode, onComputerAccessMode, preferredBrowser, onPreferredBrowser, collaborativeMode, onCollaborativeMode, onOpenComputerTarget, onApproveProviderAction }: {
+function SettingsScreen({ selected, onSelect, compact, themeMode, onThemeMode, notifications, setNotifications, launchAtLogin, setLaunchAtLogin, osNotifications, setOsNotifications, listening, onToggleDictation, defaultMode, setDefaultMode, compactSidebar, setCompactSidebar, rememberPreferences, setRememberPreferences, customInstructions, setCustomInstructions, onPreference, onClearHistory, activeWorkspace, onPickWorkspace, workspaces, onChooseWorkspace, onRunReview, providers, defaultProviderId, onDefaultProvider, onSaveProvider, onRemoveProvider, history, archivedTasks, onRestoreArchived, onDeleteChat, canEditHistory, onImportHistory, computerAccessMode, onComputerAccessMode, preferredBrowser, onPreferredBrowser, collaborativeMode, onCollaborativeMode, onOpenComputerTarget, onApproveProviderAction }: {
   compact: boolean;
+  themeMode: ThemeMode; onThemeMode: (value: ThemeMode) => void;
   selected: string;
   onSelect: (value: string) => void;
   notifications: boolean;
@@ -1986,6 +2074,7 @@ function SettingsScreen({ selected, onSelect, compact, notifications, setNotific
     } finally { setCheckingLocal(false); }
   };
   const [addingProvider, setAddingProvider] = useState(false);
+  const [providerSearch, setProviderSearch] = useState('');
   // Free first: a new user can connect a local Ollama model with no money or
   // API key. Famous cloud models stay one tap away in the provider list.
   const ollamaPreset = PROVIDERS.find(item => item.kind === 'Ollama') ?? PROVIDERS[0];
@@ -2091,7 +2180,10 @@ function SettingsScreen({ selected, onSelect, compact, notifications, setNotific
         <SettingRow title="Avatar identity" detail="Omi fire buddy is the only available avatar." value="Omi" />
       </>}
       {selected === 'Appearance' && <>
-        <SettingRow title="Theme" detail="Omi currently uses its dark theme." value="Dark" />
+        <View style={styles.themeSetting}>
+          <View style={{ flex: 1, minWidth: 0 }}><Text style={styles.settingTitle}>Appearance</Text><Text style={styles.settingDetail}>Choose a comfortable theme. System follows macOS appearance.</Text></View>
+          <View style={styles.themeChoices}>{(['system', 'light', 'dark', 'night'] as ThemeMode[]).map(item => <Pressable key={item} accessibilityRole="radio" accessibilityState={{ checked: themeMode === item }} onPress={() => onThemeMode(item)} style={[styles.themeChoice, themeMode === item && styles.themeChoiceActive]}><Text style={[styles.themeChoiceText, themeMode === item && styles.themeChoiceTextActive]}>{item === 'system' ? 'System' : item === 'night' ? 'Night' : item[0].toUpperCase() + item.slice(1)}</Text></Pressable>)}</View>
+        </View>
         <SettingRow title="Compact sidebar" detail="Toggle the compact navigation sidebar." value={compactSidebar ? 'On' : 'Off'} onPress={() => { const next = !compactSidebar; setCompactSidebar(next); onPreference('compactSidebar', String(next)); }} />
         <SettingRow title="Mascot" detail="Omi’s little desktop companion." value="Fire buddy" />
         <View style={styles.avatarPreview}><Image source={require('./assets/omi-mascot.png')} style={styles.settingsMascot} /><View><Text style={styles.cardTitle}>Omi’s avatar</Text><Text style={styles.cardBody}>Your pixel fire companion appears in the app and task messages.</Text></View></View>
@@ -2129,7 +2221,8 @@ function SettingsScreen({ selected, onSelect, compact, notifications, setNotific
         <Pressable accessibilityRole="button" style={styles.secondaryButton} onPress={() => { if (!addingProvider) chooseKind('Ollama'); setAddingProvider(!addingProvider); }}><Text style={styles.secondaryButtonText}>{addingProvider ? '×  Close setup' : '＋  Add a model provider'}</Text></Pressable>
         {addingProvider && <View style={styles.providerForm}>
           <Text style={styles.providerFormStep}>1  CHOOSE A PROVIDER</Text>
-          <View style={styles.providerChoices}>{PROVIDERS.map(item => <Pressable key={item.kind} accessibilityRole="radio" accessibilityState={{ checked: kind === item.kind }} disabled={loadingModels || savingProvider} onPress={() => chooseKind(item.kind)} style={[styles.providerChoice, kind === item.kind && styles.providerChoiceActive]}><ProviderMark kind={item.kind} size={18} /><Text style={styles.providerChoiceText}>{item.kind}{item.cost === 'free' ? ' · Free' : ''}{kind === item.kind ? '  ✓' : ''}</Text></Pressable>)}</View>
+          <TextInput accessibilityLabel="Search model providers" value={providerSearch} onChangeText={setProviderSearch} placeholder="Search providers" placeholderTextColor={COLORS.muted} style={styles.providerInput} />
+          <View style={styles.providerChoices}>{PROVIDERS.filter(item => item.kind.toLowerCase().includes(providerSearch.trim().toLowerCase())).map(item => <Pressable key={item.kind} accessibilityRole="radio" accessibilityState={{ checked: kind === item.kind }} disabled={loadingModels || savingProvider} onPress={() => chooseKind(item.kind)} style={[styles.providerChoice, kind === item.kind && styles.providerChoiceActive]}><ProviderMark kind={item.kind} size={18} /><Text numberOfLines={1} style={styles.providerChoiceText}>{item.kind}{item.cost === 'free' ? ' · Free' : ''}{kind === item.kind ? '  ✓' : ''}</Text></Pressable>)}</View>
           <Text style={styles.providerFormHint}>{PROVIDERS.find(item => item.kind === kind)?.note}</Text>
           <Text style={styles.providerFormStep}>2  CONFIGURE MODEL</Text>
           <Text style={styles.settingTitle}>Display name</Text><TextInput accessibilityLabel="Model display name" value={providerLabel} onChangeText={setProviderLabel} style={styles.providerInput} placeholderTextColor={COLORS.muted} />
@@ -2684,7 +2777,7 @@ function ShortcutRow({ title, keys }: { title: string; keys: string }) {
   return <View style={styles.shortcutRow}><Text style={styles.settingTitle}>{title}</Text><Text style={styles.shortcutKey}>{keys}</Text></View>;
 }
 
-const styles = StyleSheet.create({
+const rawStyles = StyleSheet.create({
   approvalBackdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 10000, elevation: 10000, alignItems: 'center', justifyContent: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.72)' },
   approvalDialog: { width: '100%', maxWidth: 430, borderWidth: 1, borderColor: '#49423A', borderRadius: 13, padding: 22, backgroundColor: '#222222', shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 20, shadowOffset: { width: 0, height: 10 } },
   approvalEyebrow: { color: '#D4A36E', fontSize: 9, fontWeight: '700', letterSpacing: 1, marginBottom: 10 },
@@ -2788,14 +2881,14 @@ const styles = StyleSheet.create({
   attachmentRemoveText: { color: COLORS.secondary, fontSize: 17 },
   composer: { minHeight: 112, borderWidth: 1, borderColor: '#4A4641', borderRadius: 16, backgroundColor: 'rgba(38, 37, 35, 0.96)', paddingHorizontal: 14, paddingTop: 9, paddingBottom: 10, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: { width: 0, height: 4 } },
   composerInput: { minHeight: 50, maxHeight: 110, color: '#ECECEC', fontSize: 12.5, textAlignVertical: 'top', outlineStyle: 'none' } as any,
-  composerBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  composerBottom: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 },
   composerLeft: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7, minWidth: 0 },
   composerChip: { minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 6, paddingHorizontal: 9, backgroundColor: '#303030' },
   modelChip: { maxWidth: '100%' },
   modelChipText: { flexShrink: 1, maxWidth: 205 },
   chipSymbol: { color: '#C6A27F', fontSize: 11 },
   chipText: { color: '#BDBDBD', fontSize: 10.5 },
-  composerRight: { flexDirection: 'row', alignItems: 'center', gap: 7, marginLeft: 8 },
+  composerRight: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7, marginLeft: 'auto', maxWidth: '100%' },
   voiceButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#303030', borderWidth: 1, borderColor: '#454545' },
   voiceButtonActive: { backgroundColor: '#4B3025', borderColor: '#A96D3D' },
   voiceGlyph: { color: '#D4D4D4', fontSize: 16 },
@@ -2803,6 +2896,8 @@ const styles = StyleSheet.create({
   listeningLabel: { color: '#FFC17E', fontSize: 10, marginRight: 1 },
   dictationError: { color: '#F0A09A', fontSize: 10, lineHeight: 15, marginTop: 4, marginBottom: 5 },
   sendButton: { width: 34, height: 34, backgroundColor: '#E9E9E9', borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  stopButton: { backgroundColor: '#C95343', borderWidth: 1, borderColor: '#E06A57' },
+  stopGlyph: { color: '#FFD0BD', fontSize: 10, fontWeight: '800' },
   sendButtonDisabled: { backgroundColor: '#686868' },
   sendGlyph: { color: '#191919', fontSize: 17, fontWeight: '700', marginTop: -2 },
   disclaimer: { color: '#6D6D6D', fontSize: 9.5, textAlign: 'center', marginTop: 9, marginBottom: 3 },
@@ -2967,6 +3062,12 @@ const styles = StyleSheet.create({
   settingRow: { minHeight: 62, borderBottomWidth: 1, borderBottomColor: '#303030', flexDirection: 'row', alignItems: 'center', gap: 14 },
   settingTitle: { color: '#DADADA', fontSize: 12, fontWeight: '500' },
   settingDetail: { color: '#929292', fontSize: 10.5, lineHeight: 15, marginTop: 4 },
+  themeSetting: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: '#303030' },
+  themeChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  themeChoice: { minHeight: 32, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 11, borderWidth: 1, borderColor: '#414141', borderRadius: 7, backgroundColor: '#252525' },
+  themeChoiceActive: { borderColor: '#A97B4E', backgroundColor: '#382F27' },
+  themeChoiceText: { color: '#BDBDBD', fontSize: 10 },
+  themeChoiceTextActive: { color: '#F0C393', fontWeight: '700' },
   settingValue: { color: '#A0A0A0', fontSize: 10.5, fontWeight: '500' },
   settingValueActive: { color: '#E5B77E', fontWeight: '700' },
   settingToggle: { width: 34, height: 19, borderRadius: 10, backgroundColor: '#414141', borderWidth: 1, borderColor: '#525252', justifyContent: 'center', paddingHorizontal: 2 },
@@ -2980,7 +3081,7 @@ const styles = StyleSheet.create({
   secondaryButtonText: { color: '#D0D0D0', fontSize: 10.5 },
   modelsSectionHeading: { color: '#898989', fontSize: 9, fontWeight: '700', letterSpacing: 0.8, marginTop: 14, marginBottom: 7 },
   modelsEmpty: { color: '#929292', fontSize: 10.5, lineHeight: 16, marginTop: 8 },
-  providerCard: { minHeight: 68, borderWidth: 1, borderColor: '#363636', backgroundColor: '#232323', borderRadius: 9, paddingHorizontal: 11, marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  providerCard: { minHeight: 68, borderWidth: 1, borderColor: '#363636', backgroundColor: '#232323', borderRadius: 9, paddingHorizontal: 11, marginTop: 8, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   providerCardSelected: { borderColor: '#B88759', backgroundColor: '#28241F' },
   providerMain: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 8 },
   providerMark: { borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
@@ -2995,8 +3096,8 @@ const styles = StyleSheet.create({
   providerRemoveText: { color: '#C98478', fontSize: 9.5 },
   providerNotice: { color: '#B8A88D', fontSize: 10, lineHeight: 15, marginTop: 9 },
   providerForm: { borderWidth: 1, borderColor: '#383838', borderRadius: 8, padding: 13, marginTop: 13, backgroundColor: '#222222', gap: 8 },
-  providerChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  providerChoice: { minHeight: 33, paddingHorizontal: 8, paddingVertical: 5, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 7, borderWidth: 1, borderColor: '#414141', backgroundColor: '#292929' },
+  providerChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, minWidth: 0 },
+  providerChoice: { minHeight: 36, minWidth: 145, maxWidth: '100%', flexGrow: 1, flexBasis: 170, paddingHorizontal: 8, paddingVertical: 5, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 7, borderWidth: 1, borderColor: '#414141', backgroundColor: '#292929' },
   providerChoiceActive: { borderColor: '#B88759', backgroundColor: '#382F27' },
   providerChoiceText: { color: '#D1D1D1', fontSize: 9.5 },
   providerFormStep: { color: '#D8AF82', fontSize: 9.5, fontWeight: '700', letterSpacing: 0.7, marginTop: 8, marginBottom: 3, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#3A3A3A' },
@@ -3034,6 +3135,10 @@ const styles = StyleSheet.create({
   searchField: { height: 32, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, gap: 7, backgroundColor: '#242424', borderRadius: 6 },
   searchGlyph: { color: '#B7B7B7', fontSize: 16 },
   searchInput: { flex: 1, padding: 0, color: '#DADADA', fontSize: 11, outlineStyle: 'none' } as any,
+});
+
+const styles = new Proxy(rawStyles, {
+  get(target, property) { return themedStyle(Reflect.get(target, property)) as any; },
 });
 
 export default App;

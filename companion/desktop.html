@@ -27,12 +27,13 @@ textarea{min-width:0;flex:1;resize:vertical}#status{min-height:1.5rem}
 <main id="layout" hidden>
 <aside class="panel"><button id="new">New chat</button><h2>Chats</h2><nav id="chats"></nav></aside>
 <section class="panel"><h2 id="title">New chat</h2><div id="messages" aria-live="polite"></div>
-<form id="composer"><textarea id="prompt" aria-label="Message" placeholder="Message Omi" maxlength="5000" required></textarea><button id="send" class="accent">Send</button></form></section>
+<form id="composer"><select id="mode" aria-label="Task mode"><option>Ask</option><option>Plan</option><option>Code</option></select><textarea id="prompt" aria-label="Message" placeholder="Message Omi" maxlength="5000" required></textarea><button id="send" class="accent">Send</button></form></section>
 </main>
 <script>
 const byId = id => document.getElementById(id);
 let key = '', title = null, history = { tasks: [], conversations: {} };
 const setStatus = message => { byId('status').textContent = message; };
+const launchPairKey = new URLSearchParams(location.search).get('pairKey');
 async function request(path, body) {
   const response = await fetch(path, {
     method: body ? 'POST' : 'GET',
@@ -75,6 +76,11 @@ byId('pair').onsubmit = async event => {
     setStatus('Connected');
   } catch (error) { setStatus(error.message); }
 };
+if (launchPairKey) {
+  history.replaceState({}, '', location.pathname);
+  byId('pairKey').value = launchPairKey;
+  queueMicrotask(() => byId('pair').requestSubmit());
+}
 byId('new').onclick = () => { title = null; showHistory(); byId('prompt').focus(); };
 byId('composer').onsubmit = async event => {
   event.preventDefault();
@@ -83,7 +89,7 @@ byId('composer').onsubmit = async event => {
   byId('send').disabled = true;
   setStatus('Waiting for Omi…');
   try {
-    const reply = await request('/api/chat', {title, prompt});
+    const reply = await request('/api/chat', {title, prompt, mode: byId('mode').value});
     title = reply.title;
     byId('prompt').value = '';
     history = await request('/api/history');

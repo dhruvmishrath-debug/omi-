@@ -65,7 +65,7 @@ Omi is designed around local control. You choose where project files live and wh
 - The QR pairing flow is for devices on the same private Wi-Fi network. For different networks, set up a private VPN or HTTPS route yourself; see [Remote access](#remote-access-over-the-internet).
 - Remote work requires the computer to remain awake, online, and running the Omi host.
 - Omi does not install or run arbitrary models on the phone. A paired phone sends requests to the selected model on the host computer.
-- The Windows experience is a browser-based host preview, not a native Windows desktop application.
+- A Windows Electron desktop shell is included under [`windows/omi-desktop/`](windows/omi-desktop/README.md). It uses the companion host and Ollama; it is an early companion-focused version, not full macOS feature parity.
 - Android and iOS are source/Expo companion targets. Check the release page for a downloadable installer; there is no published APK at the time of this README update.
 
 ## Features
@@ -99,7 +99,7 @@ Use Expo Go for development or build from the companion source on a Mac with Xco
 
 ### Windows
 
-The companion host includes a browser-based preview that can be opened on Windows. Native Windows desktop support is not currently included. Phone pairing over separate networks needs a private VPN or HTTPS route.
+An Electron desktop shell and NSIS installer configuration are included in [`windows/omi-desktop/`](windows/omi-desktop/README.md). It supports local Ollama chat and workspace-based Plan/Code mode through the companion host. Install Python 3 and Ollama first, then use the PowerShell commands in that guide to run or package Omi. This is an initial Windows implementation; macOS-only native actions and remote relay features are not included.
 
 ## Quick start for macOS
 

@@ -2,7 +2,7 @@ import React from 'react';
 import { Alert, DeviceEventEmitter, NativeModules } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import App, { parseAppAction, parseComputerCommand, parseComputerCommands, parseWhatsAppDraft, parseWhatsAppSend } from '../App';
-import { askProvider, interpretLocalCommand, loadAutomations, loadLocalHistory, loadProviders, loadWorkspaces, OMI_LOCAL_MODEL, OMI_LOCAL_URL, saveAutomations, saveLocalHistory, type ProviderConfig } from '../models';
+import { askProvider, interpretLocalCommand, loadAutomations, loadLocalHistory, loadProviders, loadWorkspaces, OMI_LOCAL_MODEL, OMI_LOCAL_URL, saveLocalHistory, type ProviderConfig } from '../models';
 
 jest.mock('../models', () => ({
   ...jest.requireActual('../models'),

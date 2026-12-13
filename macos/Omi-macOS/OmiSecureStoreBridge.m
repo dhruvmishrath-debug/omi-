@@ -42,6 +42,7 @@ RCT_EXTERN_METHOD(importHistory:(RCTPromiseResolveBlock)resolve rejecter:(RCTPro
 RCT_EXTERN_METHOD(runOpenCode:(NSString *)prompt directory:(NSString *)directory model:(NSString *)model agent:(NSString *)agent resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(runOpenCodeWithFiles:(NSString *)prompt directory:(NSString *)directory model:(NSString *)model agent:(NSString *)agent files:(NSArray *)files resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(runMyAgent:(NSString *)prompt directory:(NSString *)directory provider:(NSString *)provider model:(NSString *)model baseUrl:(NSString *)baseUrl apiKey:(NSString *)apiKey mode:(NSString *)mode resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(cancelCodingTask:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end
 
 @interface RCT_EXTERN_MODULE(OmiVoice, RCTEventEmitter)

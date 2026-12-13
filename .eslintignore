@@ -1,0 +1,4 @@
+companion/build/**
+android/.gradle/**
+macos/Pods/**
+node_modules/**

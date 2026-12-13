@@ -19,6 +19,23 @@ class OmiSecureStore: NSObject {
   private static var companionProcess: Process?
   private static var companionActivityDirectory: URL?
   private static let mirrorQueue = DispatchQueue(label: "omi.androidMirror")
+  private static let codingProcessLock = NSLock()
+  private static var codingProcess: Process?
+
+  private static func trackCodingProcess(_ process: Process?) {
+    codingProcessLock.lock()
+    codingProcess = process
+    codingProcessLock.unlock()
+  }
+
+  @objc(cancelCodingTask:rejecter:)
+  func cancelCodingTask(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    Self.codingProcessLock.lock()
+    let process = Self.codingProcess
+    Self.codingProcessLock.unlock()
+    if let process, process.isRunning { process.terminate() }
+    resolve(true)
+  }
 
   @objc(phoneUpdates:rejecter:)
   func phoneUpdates(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
@@ -388,6 +405,7 @@ class OmiSecureStore: NSObject {
       process.standardOutput = output
       process.standardError = output
       do {
+        Self.trackCodingProcess(process)
         try process.run()
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
@@ -913,6 +931,7 @@ class OmiSecureStore: NSObject {
         }
         let rawOut = outPipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        Self.trackCodingProcess(nil)
         let hasError = errDone.wait(timeout: .now() + 5) == .success
         let text = String(data: rawOut, encoding: .utf8) ?? ""
         let detail = hasError ? (String(data: errBox.data, encoding: .utf8) ?? "") : ""
@@ -925,6 +944,7 @@ class OmiSecureStore: NSObject {
         if answer.isEmpty { reject("myagent_empty", "Omi's terminal agent returned no answer. Run `./agent/myagent doctor` in Terminal to check your model server.", nil) }
         else { resolve(answer) }
       } catch {
+        Self.trackCodingProcess(nil)
         reject("myagent_launch", error.localizedDescription, error)
       }
     }
@@ -976,9 +996,11 @@ class OmiSecureStore: NSObject {
       process.standardOutput = output
       process.standardError = output
       do {
+        Self.trackCodingProcess(process)
         try process.run()
         let raw = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        Self.trackCodingProcess(nil)
         let text = String(data: raw, encoding: .utf8) ?? ""
         var answer = ""
         var failure: String?
@@ -1004,6 +1026,7 @@ class OmiSecureStore: NSObject {
         if answer.isEmpty { reject("opencode_empty", "OpenCode returned no answer.", nil) }
         else { resolve(answer) }
       } catch {
+        Self.trackCodingProcess(nil)
         reject("opencode_launch", error.localizedDescription, error)
       }
     }

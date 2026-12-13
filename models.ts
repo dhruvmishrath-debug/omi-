@@ -220,20 +220,26 @@ export async function interpretLocalCommand(request: string): Promise<string> {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 45000): Promise<Response> {
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 45000, externalSignal?: AbortSignal): Promise<Response> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal?.aborted) abortFromCaller();
+  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
+  let timedOut = false;
+  const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (error) {
-    if (controller.signal.aborted) throw new Error(`This request took longer than ${Math.round(timeoutMs / 1000)} seconds. Check the provider status or try again.`);
+    if (externalSignal?.aborted) throw new Error('Stopped by you.');
+    if (timedOut) throw new Error(`This request took longer than ${Math.round(timeoutMs / 1000)} seconds. Check the provider status or try again.`);
     throw error;
   } finally {
     clearTimeout(timeout);
+    externalSignal?.removeEventListener('abort', abortFromCaller);
   }
 }
 
-export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], directory = '', mode = 'Ask', attachments: AttachmentContent[] = []): Promise<string> {
+export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], directory = '', mode = 'Ask', attachments: AttachmentContent[] = [], signal?: AbortSignal): Promise<string> {
   const images = attachments.filter(item => item.image);
   if (provider.kind === 'OpenCode CLI') {
     const run = NativeModules.OmiSecureStore?.runOpenCode;
@@ -244,12 +250,16 @@ export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], d
     if (images.length) {
       const runWithFiles = NativeModules.OmiSecureStore?.runOpenCodeWithFiles;
       if (!runWithFiles) throw new Error('This build of Omi cannot attach images to OpenCode.');
+      if (signal?.aborted) throw new Error('Stopped by you.');
       return runWithFiles(prompt, directory, provider.model, agent, images.map(item => item.path));
     }
+    if (signal?.aborted) throw new Error('Stopped by you.');
     return run(prompt, directory, provider.model, agent);
   }
   await prepareOllama(provider.kind, provider.baseUrl);
+  if (signal?.aborted) throw new Error('Stopped by you.');
   const key = await getProviderSecret(provider.id);
+  if (signal?.aborted) throw new Error('Stopped by you.');
   if (!['Ollama', 'llama.cpp', 'Custom'].includes(provider.kind) && !key) throw new Error(`Add an API key for ${provider.label} in Settings → Models, or use a free local Ollama model.`);
 
   // Code (and Plan with a workspace) run through Omi's bundled terminal
@@ -267,6 +277,7 @@ export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], d
       throw new Error('This Omi build is missing the terminal agent connection. Quit Omi and reopen the updated Omi.app on your Desktop. If you launch Omi from Xcode, rebuild the macOS target first.');
     }
     const prompt = turns.map(turn => `${turn.role === 'user' ? 'User' : 'Assistant'}: ${turn.text}`).join('\n\n');
+    if (signal?.aborted) throw new Error('Stopped by you.');
     return runMyAgent(prompt, directory, terminalKey, provider.model, provider.baseUrl, key, mode === 'Code' ? 'auto' : 'plan');
   }
   if (mode === 'Code') throw new Error('Choose a workspace folder before using Code mode. Use the branch/workspace button near the top.');
@@ -292,7 +303,7 @@ export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], d
     if (key) headers.Authorization = `Bearer ${key}`;
     payload = { model: provider.model, messages: [{ role: 'system', content: identity }, ...messages] };
   }
-  const response = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(payload) }, ['Ollama', 'llama.cpp'].includes(provider.kind) ? 60000 : 45000).catch(error => {
+  const response = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(payload) }, ['Ollama', 'llama.cpp'].includes(provider.kind) ? 60000 : 45000, signal).catch(error => {
     if (provider.kind === 'Ollama' && error instanceof TypeError) {
       throw new Error('Omi lost its connection to Ollama. Check that Ollama is running, then try again.');
     }

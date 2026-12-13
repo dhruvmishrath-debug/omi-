@@ -1,0 +1,24 @@
+{
+  "name": "omi-desktop-windows",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Windows desktop shell for Omi Companion",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "ai.omi.desktop",
+    "productName": "Omi",
+    "directories": { "output": "dist" },
+    "files": ["main.cjs", "preload.cjs", "package.json"],
+    "extraResources": [{ "from": "../../companion", "to": "companion", "filter": ["host.py", "desktop.html", "workspace_chat.py", "requirements.txt"] }],
+    "win": { "target": ["nsis"], "artifactName": "Omi-Setup-${version}.${ext}" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true }
+  }
+}

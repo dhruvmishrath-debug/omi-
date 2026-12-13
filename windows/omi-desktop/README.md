@@ -1,0 +1,50 @@
+# Omi for Windows
+
+This folder contains a Windows desktop shell for Omi’s local companion. It starts the Python host on `127.0.0.1`, connects the desktop UI to that host, and closes the host when the app exits. The current shell uses the companion’s local Ollama chat and workspace features; it does not yet provide feature parity with the macOS React Native app.
+
+## Requirements
+
+- Windows 10 or 11, 64-bit
+- Node.js 20 or newer and npm
+- Python 3.10 or newer available as `py -3` (or set `OMI_PYTHON`)
+- Ollama installed and running
+- A model downloaded in Ollama, such as `llama3.2:3b`
+
+## Run from source
+
+From PowerShell, at the Omi repository root:
+
+```powershell
+py -3 -m pip install -r .\companion\requirements.txt
+ollama pull llama3.2:3b
+cd .\windows\omi-desktop
+npm install
+$env:OMI_MODEL = "llama3.2:3b"
+npm start
+```
+
+The first launch may ask Windows Firewall about local access. The desktop shell only connects to the host on this computer. Keep the listener local; do not expose port 8765 to the public internet.
+
+## Build the installer
+
+```powershell
+cd .\windows\omi-desktop
+npm install
+npm run dist
+```
+
+The installer is written to `windows\omi-desktop\dist\Omi-Setup-1.0.0.exe`. Python 3 and Ollama remain separate system requirements; the installer includes Omi’s host and UI files.
+
+## Change the default model or Python executable
+
+```powershell
+$env:OMI_MODEL = "your-installed-model"
+$env:OMI_PYTHON = "C:\Path\To\python.exe"
+npm start
+```
+
+The application reads the model name at launch. Use `ollama list` to see installed model IDs.
+
+## Current limits
+
+This is the first Windows desktop shell around Omi Companion, not a full port of all native macOS tools. macOS-only features such as AppleScript automation, Keychain, native dictation, and the floating mini avatar are not included. Windows screen capture/control and phone-to-PC access over the public internet need a separate secure relay and consent flow; they are not enabled by this local shell.
