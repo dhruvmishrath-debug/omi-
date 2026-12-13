@@ -151,17 +151,20 @@ class OmiSecureStore: NSObject {
         try input.fileHandleForWriting.close()
         let data = output.fileHandleForReading.readDataToEndOfFile()
         command.waitUntilExit()
-        let result = String(decoding: data, as: UTF8.self).lowercased()
+        let outputText = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = outputText.lowercased()
         if !pin.isEmpty {
           guard command.terminationStatus == 0 && result.contains("successfully paired") else {
-            reject("mirror_pair", "Pairing failed. Open a fresh pairing code on the phone and check the pairing address.", nil)
+            let detail = outputText.isEmpty ? "ADB exited with status \(command.terminationStatus)." : String(outputText.prefix(360))
+            reject("mirror_pair", "Android pairing failed: \(detail) Open a fresh ‘Pair device with pairing code’ dialog and use its IP:port and six-digit code.", nil)
             return
           }
           resolve("Android paired. Now use the address on the main Wireless debugging screen.")
           return
         }
         guard command.terminationStatus == 0, result.contains("connected to"), let path = executable("scrcpy") else {
-          reject("mirror_connect", "Could not connect. Check the phone’s Wireless debugging address and Wi-Fi.", nil)
+          let detail = outputText.isEmpty ? "ADB exited with status \(command.terminationStatus)." : String(outputText.prefix(360))
+          reject("mirror_connect", "ADB could not connect to \(destination): \(detail) Use the current IP:port from Android’s main Wireless debugging screen and check that both devices can reach each other on Wi-Fi.", nil)
           return
         }
         let mirror = Process()

@@ -2334,13 +2334,15 @@ function AndroidMirror() {
   };
   return <View style={styles.providerForm}>
     <Text style={styles.settingTitle}>Android wireless mirroring</Text>
-    <Text style={styles.settingDetail}>On Android, turn on Developer options → Wireless debugging. For first use, open Pair device with pairing code and enter its address and six-digit code.</Text>
+    <Text style={styles.settingDetail}>On the phone, open Developer options → Wireless debugging → Pair device with pairing code. Enter that dialog’s address and code, then tap Pair. After pairing, enter the separate address on the main Wireless debugging screen and tap Open. The ports can change when Wi-Fi reconnects.</Text>
+    <Text style={styles.settingDetail}>Pairing dialog address</Text>
     <TextInput accessibilityLabel="Android pairing address" value={pairAddress} onChangeText={setPairAddress}
       placeholder="Pairing IP:port" placeholderTextColor={COLORS.secondary} style={styles.providerInput} />
     <TextInput accessibilityLabel="Android pairing code" value={pin} onChangeText={setPin} maxLength={6} secureTextEntry
       placeholder="Six-digit pairing code" placeholderTextColor={COLORS.secondary} style={styles.providerInput} />
     <SettingRow title="Pair Android debugger" detail="Use the pairing address and code from the phone’s dialog." value="Pair"
       onPress={!busy && /^\d{6}$/.test(pin) && pairAddress.trim() ? () => { void run(true); } : undefined} />
+    <Text style={styles.settingDetail}>Main Wireless debugging address (usually a different port)</Text>
     <TextInput accessibilityLabel="Android wireless debugging address" value={address} onChangeText={setAddress}
       placeholder="Wireless debugging IP:port" placeholderTextColor={COLORS.secondary} style={styles.providerInput} />
     <SettingRow title="Open Android screen" detail="Use the address on the main Wireless debugging screen. Opens a scrcpy window."
