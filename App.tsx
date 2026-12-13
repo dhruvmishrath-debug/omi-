@@ -821,18 +821,21 @@ function App() {
     }
   };
 
+  const executeAutomationRef = useRef(executeAutomation);
+  useEffect(() => { executeAutomationRef.current = executeAutomation; });
+
   useEffect(() => {
     if (!automationsReady) return;
     const tick = () => {
       const now = Date.now();
       for (const item of automationsRef.current) {
-        if (item.enabled && item.nextRunAt <= now && !runningAutomations.current.has(item.id)) void executeAutomation(item, true);
+        if (item.enabled && item.nextRunAt <= now && !runningAutomations.current.has(item.id)) void executeAutomationRef.current(item, true);
       }
     };
     tick();
     const timer = setInterval(tick, 5000);
     return () => clearInterval(timer);
-  }, [automationsReady, providers, defaultProviderId]);
+  }, [automationsReady]);
 
   const openComputerTarget = async ({ target: requestedTarget, url, confirmation, chat, whatsappCall, path, reveal, search, tabAction, useSystemBrowser }: ComputerCommand, isCurrent = () => true, mini = false): Promise<string> => {
     const target = requestedTarget || (!useSystemBrowser && !confirmation && preferredBrowser !== 'system' ? preferredBrowser : '');
@@ -1244,6 +1247,7 @@ function App() {
         ) : screen === 'history' ? (
           <HistoryScreen
             tasks={tasks.filter(task => !archivedTasks.includes(task))}
+            conversations={history.conversations}
             onOpen={openTask}
             onArchive={task => updateHistory(current => ({ ...current, archivedTasks: [...new Set([...(current.archivedTasks ?? []), task])] }))}
             onDelete={deleteChat}
@@ -1828,8 +1832,9 @@ function AutomationScreen({ automations, workspaces, hasProvider, onCreate, onTo
   </ScrollView>;
 }
 
-function HistoryScreen({ tasks, onOpen, onArchive, onDelete }: {
+function HistoryScreen({ tasks, conversations, onOpen, onArchive, onDelete }: {
   tasks: string[];
+  conversations: Record<string, Message[]>;
   onOpen: (task: string) => void;
   onArchive: (task: string) => void;
   onDelete: (task: string) => void;
@@ -1842,16 +1847,22 @@ function HistoryScreen({ tasks, onOpen, onArchive, onDelete }: {
       data={tasks}
       keyExtractor={task => task}
       ListEmptyComponent={<Text style={styles.noResults}>No chats yet.</Text>}
-      renderItem={({ item: task }) => (
-        <View style={styles.historyRow}>
+      renderItem={({ item: task }) => {
+        const turns = conversations[task] ?? [];
+        const latest = turns[turns.length - 1];
+        const preview = latest ? `${latest.role === 'user' ? 'You' : 'Omi'} · ${latest.text.replace(/\s+/g, ' ').trim()}` : 'No messages yet';
+        return <View style={styles.historyRow}>
           <Pressable accessibilityRole="button" accessibilityLabel={`Open ${task}`} style={({ pressed }) => [styles.historyOpen, pressed && styles.pressed]} onPress={() => onOpen(task)}>
             <Text style={styles.historyIcon}>◷</Text>
-            <Text numberOfLines={2} style={[styles.cardTitle, styles.historyTitle]}>{task}</Text>
+            <View style={styles.historyRowCopy}>
+              <Text numberOfLines={1} style={[styles.cardTitle, styles.historyTitle]}>{task}</Text>
+              <Text numberOfLines={1} style={styles.historyPreview}>{preview}</Text>
+            </View>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`Archive ${task}`} onPress={() => onArchive(task)} style={({ pressed }) => [styles.archiveAction, pressed && styles.pressed]}><Text style={styles.providerActionText}>Archive</Text></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${task}`} onPress={() => onDelete(task)} style={({ pressed }) => [styles.archiveAction, pressed && styles.pressed]}><Text style={styles.deleteText}>Delete</Text></Pressable>
-        </View>
-      )}
+        </View>;
+      }}
     />
   </View>;
 }
@@ -2775,7 +2786,7 @@ const styles = StyleSheet.create({
   attachmentName: { flex: 1, fontSize: 11, color: COLORS.text },
   attachmentRemove: { alignItems: 'center', justifyContent: 'center', width: 24, height: 26 },
   attachmentRemoveText: { color: COLORS.secondary, fontSize: 17 },
-  composer: { minHeight: 112, borderWidth: 1, borderColor: '#3B3B3B', borderRadius: 13, backgroundColor: '#242424', paddingHorizontal: 13, paddingTop: 8, paddingBottom: 9, shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } },
+  composer: { minHeight: 112, borderWidth: 1, borderColor: '#4A4641', borderRadius: 16, backgroundColor: 'rgba(38, 37, 35, 0.96)', paddingHorizontal: 14, paddingTop: 9, paddingBottom: 10, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: { width: 0, height: 4 } },
   composerInput: { minHeight: 50, maxHeight: 110, color: '#ECECEC', fontSize: 12.5, textAlignVertical: 'top', outlineStyle: 'none' } as any,
   composerBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
   composerLeft: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7, minWidth: 0 },
@@ -2853,7 +2864,7 @@ const styles = StyleSheet.create({
   panelNotice: { width: '100%', maxWidth: 600, color: '#BDBDBD', fontSize: 10, marginTop: 12 },
   menuScrim: { ...StyleSheet.absoluteFillObject, top: 47, zIndex: 8 },
   composerMenuScrim: { ...StyleSheet.absoluteFillObject, zIndex: 8 },
-  floatingMenu: { position: 'absolute', zIndex: 9, left: 0, bottom: '100%', width: 295, maxWidth: '100%', borderRadius: 10, borderWidth: 1, borderColor: '#505050', backgroundColor: '#282828', padding: 5, shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },
+  floatingMenu: { position: 'absolute', zIndex: 9, left: 0, bottom: '100%', width: 295, maxWidth: '100%', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.18)', backgroundColor: 'rgba(42, 42, 42, 0.96)', padding: 6, shadowColor: '#000', shadowOpacity: 0.42, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } },
   headerMenu: { left: undefined, top: 47, right: 14, bottom: undefined },
   accessMenu: { width: 390 },
   accessChoice: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 11, padding: 10, marginBottom: 3, borderRadius: 7 },
@@ -2905,7 +2916,9 @@ const styles = StyleSheet.create({
   historyList: { marginTop: 22, borderTopWidth: 1, borderTopColor: '#343434' },
   historyRow: { minHeight: 57, flexDirection: 'row', alignItems: 'center', gap: 11, borderBottomWidth: 1, borderBottomColor: '#343434', paddingHorizontal: 4 },
   historyOpen: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
+  historyRowCopy: { flex: 1, minWidth: 0, gap: 3 },
   historyTitle: { flex: 1, minWidth: 0 },
+  historyPreview: { color: '#929292', fontSize: 10.5 },
   deleteText: { color: '#F2A3A0', fontSize: 11, fontWeight: '600' },
   archiveAction: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 5, backgroundColor: '#2B2B2B' },
   historyIcon: { width: 26, textAlign: 'center', color: '#A88D70', fontSize: 17 },
@@ -2924,18 +2937,18 @@ const styles = StyleSheet.create({
   settingsCompactNav: { flexGrow: 0, flexShrink: 0, maxHeight: 43, borderBottomWidth: 1, borderBottomColor: '#2D2D2D' },
   settingsCompactNavContent: { alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6 },
   settingsCompactTab: { minHeight: 30, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 6 },
-  settingsNav: { width: 230, paddingTop: 24, paddingHorizontal: 15, borderRightWidth: 1, borderRightColor: '#2D2D2D' },
+  settingsNav: { width: 240, paddingTop: 24, paddingHorizontal: 15, borderRightWidth: 1, borderRightColor: '#2D2D2D' },
   settingsNavTitle: { color: '#EEEEEE', fontSize: 16, fontWeight: '600', marginHorizontal: 8, marginBottom: 15 },
   settingsGroupHeading: { color: '#777777', fontSize: 9.5, fontWeight: '700', letterSpacing: 0.7, paddingHorizontal: 9, paddingTop: 11, paddingBottom: 5 },
-  settingsSearch: { height: 30, borderWidth: 1, borderColor: '#393939', backgroundColor: '#222222', color: '#E8E8E8', borderRadius: 6, fontSize: 10, paddingHorizontal: 8, marginBottom: 10, marginHorizontal: 2 },
-  settingsNavItem: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 9, borderRadius: 7, marginBottom: 2 },
+  settingsSearch: { height: 36, borderWidth: 1, borderColor: '#414141', backgroundColor: '#222222', color: '#E8E8E8', borderRadius: 8, fontSize: 11.5, paddingHorizontal: 10, marginBottom: 10, marginHorizontal: 2 },
+  settingsNavItem: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 9, borderRadius: 8, marginBottom: 3 },
   settingsNavSelected: { backgroundColor: '#382F27', borderWidth: 1, borderColor: '#8C6741' },
   settingsNavGlyph: { color: '#9E9E9E', fontSize: 13, width: 17, textAlign: 'center' },
-  settingsNavText: { color: '#B9B9B9', fontSize: 11, flexShrink: 1 },
+  settingsNavText: { color: '#B9B9B9', fontSize: 11.5, flexShrink: 1 },
   settingsNavTextSelected: { color: '#F0C393', fontWeight: '700' },
   settingsEmptySearch: { color: COLORS.muted, fontSize: 10.5, lineHeight: 16, paddingHorizontal: 9, paddingVertical: 12 },
   settingsScroll: { flex: 1 },
-  settingsContent: { paddingHorizontal: 30, paddingTop: 26, paddingBottom: 30, maxWidth: 680, width: '100%', alignSelf: 'center' },
+  settingsContent: { paddingHorizontal: 30, paddingTop: 28, paddingBottom: 34, maxWidth: 720, width: '100%', alignSelf: 'center' },
   settingsContentCompact: { paddingHorizontal: 14, paddingTop: 16, paddingBottom: 24 },
   workingRow: { width: '100%', maxWidth: 750, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 11, paddingHorizontal: 12, marginBottom: 8, borderRadius: 9, borderWidth: 1, borderColor: '#3C352D', backgroundColor: '#242321' },
   workingText: { color: '#D2B894', fontSize: 11 },
@@ -2950,10 +2963,10 @@ const styles = StyleSheet.create({
   markdownListRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   markdownBullet: { color: '#E0AE78', width: 10, fontSize: 12, lineHeight: 18 },
   markdownNumber: { color: '#E0AE78', minWidth: 17, fontSize: 11, lineHeight: 18 },
-  settingsTitle: { color: '#EEEEEE', fontSize: 20, fontWeight: '600', marginBottom: 17 },
-  settingRow: { minHeight: 57, borderBottomWidth: 1, borderBottomColor: '#303030', flexDirection: 'row', alignItems: 'center', gap: 12 },
-  settingTitle: { color: '#DADADA', fontSize: 11.5, fontWeight: '500' },
-  settingDetail: { color: '#858585', fontSize: 10, marginTop: 4 },
+  settingsTitle: { color: '#EEEEEE', fontSize: 21, fontWeight: '600', marginBottom: 19 },
+  settingRow: { minHeight: 62, borderBottomWidth: 1, borderBottomColor: '#303030', flexDirection: 'row', alignItems: 'center', gap: 14 },
+  settingTitle: { color: '#DADADA', fontSize: 12, fontWeight: '500' },
+  settingDetail: { color: '#929292', fontSize: 10.5, lineHeight: 15, marginTop: 4 },
   settingValue: { color: '#A0A0A0', fontSize: 10.5, fontWeight: '500' },
   settingValueActive: { color: '#E5B77E', fontWeight: '700' },
   settingToggle: { width: 34, height: 19, borderRadius: 10, backgroundColor: '#414141', borderWidth: 1, borderColor: '#525252', justifyContent: 'center', paddingHorizontal: 2 },

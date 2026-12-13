@@ -290,15 +290,19 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
       paddingLeft: insets.left, paddingRight: insets.right,
     }]}>
       <StatusBar barStyle="light-content" />
-      <KeyboardAvoidingView style={styles.main} behavior="padding" enabled={Platform.OS === 'ios' || !!insets}>
+      <KeyboardAvoidingView
+        style={styles.main}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? (insets?.top ?? 0) : 0}
+        enabled={Platform.OS === 'ios' || !!insets}>
         <View style={styles.header}>
           <View style={styles.brand}>
             <Avatar />
             <Text style={styles.title}>omi</Text>
           </View>
-          <View style={styles.connection}>
+          <View style={[styles.connection, connection ? styles.connectionOnline : styles.connectionOffline]}>
             <View style={[styles.statusDot, connection && styles.online]} />
-            <Text style={styles.subtitle}>{connection ? connection.platform + ' connected' : 'Connect to your computer'}</Text>
+            <Text numberOfLines={1} style={styles.connectionText}>{connection ? connection.platform + ' connected' : 'Connect to your computer'}</Text>
           </View>
         </View>
         {!!error && <View style={[styles.row, styles.notice]}>
@@ -350,12 +354,23 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
               <FlatList data={chats} keyExtractor={item => item} keyboardShouldPersistTaps="handled"
                 contentContainerStyle={styles.historyList}
                 ListEmptyComponent={<Text style={styles.subtitle}>{search ? 'No matching chats' : 'Your conversations will appear here.'}</Text>}
-                renderItem={({ item }) => <Pressable accessibilityRole="button"
+                renderItem={({ item }) => {
+                  const turnsForChat = history.conversations[item] ?? emptyTurns;
+                  const lastTurn = turnsForChat[turnsForChat.length - 1];
+                  const preview = lastTurn ? `${lastTurn.role === 'user' ? 'You' : 'Omi'} · ${lastTurn.text.replace(/\s+/g, ' ').trim()}` : 'No messages yet';
+                  const archived = history.archivedTasks?.includes(item);
+                  return <Pressable accessibilityRole="button"
                   style={({ pressed }) => [styles.chatItem, pressed && styles.pressed]} onPress={() => openChat(item)}>
-                  <Text numberOfLines={2} style={[styles.text, styles.fill]}>{item}</Text>
-                  {history.archivedTasks?.includes(item) && <Text style={styles.subtitle}>Archived</Text>}
-                  <Text style={styles.subtitle}>›</Text>
-                </Pressable>} />
+                  <View style={styles.chatItemCopy}>
+                    <View style={styles.chatItemTitleRow}>
+                      <Text numberOfLines={1} style={styles.chatItemTitle}>{item}</Text>
+                      {archived && <Text style={styles.archivedBadge}>Archived</Text>}
+                    </View>
+                    <Text numberOfLines={2} style={styles.chatPreview}>{preview}</Text>
+                  </View>
+                  <Text style={styles.chatChevron}>›</Text>
+                </Pressable>;
+                }} />
               <Button label="Disconnect" onPress={disconnect} />
             </View>}
             {screen === 'chat' && <>
@@ -548,7 +563,10 @@ const styles = StyleSheet.create({
   avatar: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#39312A', overflow: 'hidden' },
   avatarImage: { width: '100%', height: '100%', resizeMode: 'contain' },
   title: { color: COLORS.text, fontSize: 23, fontWeight: '700', letterSpacing: -0.8 },
-  connection: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  connection: { maxWidth: '58%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 20, borderWidth: 1 },
+  connectionOnline: { backgroundColor: '#202B23', borderColor: '#34483A' },
+  connectionOffline: { backgroundColor: COLORS.panel, borderColor: COLORS.line },
+  connectionText: { color: COLORS.secondary, fontSize: 12, flexShrink: 1 },
   statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.muted },
   online: { backgroundColor: COLORS.green },
   setup: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 22, paddingBottom: 58 },
@@ -586,7 +604,13 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   grow: { flex: 1, minWidth: 100, maxHeight: 126 },
   historyList: { gap: 7, paddingVertical: 6 },
-  chatItem: { flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line, padding: 13, borderRadius: 9, minHeight: 49 },
+  chatItem: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12, minHeight: 72 },
+  chatItemCopy: { flex: 1, minWidth: 0, gap: 5 },
+  chatItemTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chatItemTitle: { flex: 1, minWidth: 0, color: COLORS.text, fontSize: 15, fontWeight: '600' },
+  chatPreview: { color: COLORS.secondary, fontSize: 12, lineHeight: 17 },
+  archivedBadge: { overflow: 'hidden', color: '#D9B890', backgroundColor: '#3A3027', borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3, fontSize: 10, fontWeight: '600' },
+  chatChevron: { color: COLORS.muted, fontSize: 24, lineHeight: 26 },
   messages: { flex: 1, minHeight: 0 },
   messageList: { paddingHorizontal: 16, paddingVertical: 12, gap: 14 },
   emptyChat: { flexGrow: 1, justifyContent: 'center' },
@@ -604,8 +628,8 @@ const styles = StyleSheet.create({
   code: { backgroundColor: COLORS.sidebar, borderRadius: 7, padding: 8, borderWidth: 1, borderColor: COLORS.line },
   codeText: { color: '#F1C69D', fontSize: 13, lineHeight: 20, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   working: { marginHorizontal: 16 },
-  composer: { flexShrink: 0, borderWidth: 1, borderColor: '#3B3B3B', borderRadius: 13, backgroundColor: '#242424', padding: 10, marginHorizontal: 12, marginBottom: 10 },
-  composerInput: { minHeight: 48, maxHeight: 116, color: COLORS.text, fontSize: 16, paddingVertical: 8, textAlignVertical: 'top' },
+  composer: { flexShrink: 0, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.15)', borderRadius: 18, backgroundColor: 'rgba(37, 37, 37, 0.97)', padding: 12, marginHorizontal: 12, marginBottom: 8, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
+  composerInput: { minHeight: 50, maxHeight: 132, color: COLORS.text, fontSize: 16, lineHeight: 22, paddingVertical: 8, textAlignVertical: 'top' },
   composerBar: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   model: { color: COLORS.secondary, fontSize: 13 },
   modeMenu: { backgroundColor: COLORS.sidebar, borderRadius: 8, marginBottom: 5, padding: 5 },
