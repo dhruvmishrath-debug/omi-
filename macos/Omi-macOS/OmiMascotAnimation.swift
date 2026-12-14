@@ -255,3 +255,88 @@ struct OmiMascotAnimation: View {
     context.fill(path, with: .color(color))
   }
 }
+
+/// Khushi's ChatGPT Pets v2 atlas. Keeping the original Omi view above lets
+/// Mini offer both mascots without changing the existing default.
+struct KhushiMascotAnimation: View {
+  let pose: OmiMascotPose
+  let gaze: CGPoint?
+  let dragDirection: CGFloat
+  let reduceMotion: Bool
+
+  @State private var startedAt = Date()
+  private static let atlas = NSImage(named: "KhushiSpritesheet")
+  private let cellWidth: CGFloat = 192
+  private let cellHeight: CGFloat = 208
+
+  var body: some View {
+    TimelineView(.animation(minimumInterval: 1.0 / 10, paused: reduceMotion)) { context in
+      let time = reduceMotion ? 0 : max(0, context.date.timeIntervalSince(startedAt))
+      let frame = frame(at: time)
+      GeometryReader { geometry in
+        let scale = min(geometry.size.width / cellWidth, geometry.size.height / cellHeight)
+        let width = cellWidth * scale
+        let height = cellHeight * scale
+        Group {
+          if let atlas = Self.atlas {
+            Image(nsImage: atlas)
+              .resizable()
+              .interpolation(.high)
+              .frame(width: cellWidth * 8 * scale, height: cellHeight * 11 * scale, alignment: .topLeading)
+              .offset(x: -CGFloat(frame.column) * width, y: -CGFloat(frame.row) * height)
+              .frame(width: width, height: height, alignment: .topLeading)
+              .clipped()
+          } else {
+            Image(systemName: "heart.fill")
+              .resizable()
+              .scaledToFit()
+              .foregroundStyle(.pink)
+              .frame(width: width * 0.55, height: height * 0.55)
+              .frame(width: width, height: height)
+          }
+        }
+        .frame(width: width, height: height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    .onChange(of: pose) { _, _ in startedAt = .now }
+  }
+
+  private func frame(at time: Double) -> (row: Int, column: Int) {
+    func loop(_ count: Int, fps: Double) -> Int {
+      reduceMotion ? 0 : Int(time * fps) % count
+    }
+
+    switch pose {
+    case .idle:
+      return (0, loop(6, fps: 7))
+    case .curious, .listening:
+      return lookFrame()
+    case .thinking:
+      return (6, loop(6, fps: 5))
+    case .reviewing:
+      return (8, loop(6, fps: 6))
+    case .working:
+      return (7, loop(6, fps: 8))
+    case .approval:
+      return (3, loop(4, fps: 5))
+    case .success:
+      return (4, loop(5, fps: 5))
+    case .error, .resting:
+      return (5, loop(8, fps: 5))
+    case .moving:
+      return (dragDirection < 0 ? 2 : 1, loop(8, fps: 14))
+    case .landing:
+      return (4, reduceMotion ? 4 : 3)
+    }
+  }
+
+  private func lookFrame() -> (row: Int, column: Int) {
+    guard let gaze, abs(gaze.x) + abs(gaze.y) > 0.08 else { return (0, 0) }
+    let angle = atan2(Double(gaze.x), -Double(gaze.y))
+    let turn = 2 * Double.pi
+    let clockwise = (angle + turn).truncatingRemainder(dividingBy: turn)
+    let index = Int((clockwise / (turn / 16)).rounded()) % 16
+    return (9 + index / 8, index % 8)
+  }
+}

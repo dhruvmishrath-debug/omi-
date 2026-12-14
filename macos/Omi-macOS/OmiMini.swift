@@ -93,6 +93,7 @@ struct OmiDesktopBuddy: View {
   let onOpen: () -> Void
   @ObservedObject private var store = OmiMiniStore.shared
   @AppStorage("omi.miniSize") private var miniSize = 150.0
+  @AppStorage("omi.miniMascot") private var miniMascot = "omi"
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var focused: Bool
   @State private var expanded = false
@@ -149,7 +150,7 @@ struct OmiDesktopBuddy: View {
   }
   private var height: CGFloat {
     let top = size * 0.72 + 54
-    if optionsOpen { return top + 290 }
+    if optionsOpen { return top + 334 }
     if showsVoice { return top + (state.voice.error.isEmpty ? 76 : 112) }
     if expanded { return top + (state.approval != nil ? 265 : state.reply?.text.isEmpty == false ? 322 : 154) + (attachments.isEmpty ? 0 : 56) }
     return top + (showActivity ? 68 : 0)
@@ -314,7 +315,13 @@ struct OmiDesktopBuddy: View {
   }
 
   private var mascot: some View {
-    OmiMascotAnimation(pose: mascotPose, gaze: gaze, dragDirection: dragDirection, reduceMotion: reduceMotion)
+    Group {
+      if miniMascot == "khushi" {
+        KhushiMascotAnimation(pose: mascotPose, gaze: gaze, dragDirection: dragDirection, reduceMotion: reduceMotion)
+      } else {
+        OmiMascotAnimation(pose: mascotPose, gaze: gaze, dragDirection: dragDirection, reduceMotion: reduceMotion)
+      }
+    }
     .frame(width: size * 0.72, height: size * 0.72)
     .contentShape(Rectangle())
     .onContinuousHover { phase in
@@ -328,7 +335,7 @@ struct OmiDesktopBuddy: View {
     }
     .onTapGesture { showComposer() }
     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
-      .onChanged { _ in
+      .onChanged { value in
         guard let window = NSApp.windows.first(where: { $0.title == "Omi mini" }) else { return }
         let pointer = NSEvent.mouseLocation
         if let lastDragPoint, abs(pointer.x - lastDragPoint.x) >= 1 {
@@ -336,10 +343,12 @@ struct OmiDesktopBuddy: View {
         }
         lastDragPoint = pointer
         if dragStart == nil {
-          dragStart = CGPoint(x: pointer.x - window.frame.minX, y: pointer.y - window.frame.minY)
+          dragStart = window.frame.origin
         }
         if let dragStart {
-          window.setFrameOrigin(CGPoint(x: pointer.x - dragStart.x, y: pointer.y - dragStart.y))
+          // SwiftUI drag translation grows down; NSWindow's origin grows up.
+          window.setFrameOrigin(CGPoint(x: dragStart.x + value.translation.width,
+                                        y: dragStart.y - value.translation.height))
         }
       }
       .onEnded { _ in
@@ -350,7 +359,7 @@ struct OmiDesktopBuddy: View {
       })
     .help("Click to chat with Omi. Drag to move Mini.")
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Omi mascot")
+    .accessibilityLabel(miniMascot == "khushi" ? "Khushi mascot" : "Omi mascot")
     .accessibilityValue(mascotPose.accessibilityText)
     .accessibilityAddTraits(.isButton)
     .accessibilityAction { showComposer() }
@@ -443,6 +452,18 @@ struct OmiDesktopBuddy: View {
         }
         optionRow("Open Omi", icon: "arrow.up.right.square") { openInOmi() }
         Divider().padding(.vertical, 3)
+        Text("Mascot")
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 8)
+          .padding(.bottom, 2)
+        HStack(spacing: 4) {
+          mascotOption("Omi", value: "omi")
+          mascotOption("Khushi", value: "khushi")
+        }
+        .padding(3)
+        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        Divider().padding(.vertical, 3)
         Text("Mini size")
           .font(.system(size: 11, weight: .semibold))
           .foregroundStyle(.secondary)
@@ -492,6 +513,23 @@ struct OmiDesktopBuddy: View {
     return Button {
       optionsOpen = false
       miniSize = value
+    } label: {
+      Text(title)
+        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, minHeight: 28)
+        .background(selected ? accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .foregroundStyle(selected ? accent : .white)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func mascotOption(_ title: String, value: String) -> some View {
+    let selected = miniMascot == value
+    return Button {
+      miniMascot = value
     } label: {
       Text(title)
         .font(.system(size: 12, weight: selected ? .semibold : .regular))

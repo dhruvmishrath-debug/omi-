@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "khushi-spritesheet.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

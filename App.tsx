@@ -2024,6 +2024,7 @@ function SettingsScreen({ selected, onSelect, compact, themeMode, onThemeMode, n
   const [settingsSearch, setSettingsSearch] = useState('');
   const [miniVisible, setMiniVisible] = useState(true);
   const [miniSize, setMiniSize] = useState(150);
+  const [miniMascot, setMiniMascot] = useState<'omi' | 'khushi'>('omi');
   const settingsScrollRef = useRef<ScrollView | null>(null);
   const shownGroups = groups.map(([group, items]) => [group, items.filter(tab => tab.toLowerCase().includes(settingsSearch.toLowerCase()))] as [string, string[]]).filter(([, items]) => items.length > 0);
   useEffect(() => {
@@ -2032,7 +2033,20 @@ function SettingsScreen({ selected, onSelect, compact, themeMode, onThemeMode, n
       const parsed = Number(value);
       if ([125, 150, 190].includes(parsed)) setMiniSize(parsed);
     }).catch(() => {});
+    NativeModules.OmiSecureStore?.getPreference?.('miniMascot').then((value: string | null) => {
+      if (value === 'omi' || value === 'khushi') setMiniMascot(value);
+    }).catch(() => {});
   }, []);
+  const chooseMiniMascot = async (mascot: 'omi' | 'khushi') => {
+    if (mascot === miniMascot) return;
+    try {
+      const saved = await NativeModules.OmiSecureStore?.setPreference?.('miniMascot', mascot);
+      if (saved) setMiniMascot(mascot);
+      else Alert.alert('Mini unavailable', 'Could not save the mascot choice.');
+    } catch {
+      Alert.alert('Could not change mascot', 'Try again after opening Omi Mini.');
+    }
+  };
   const exportHistory = async () => {
     try { const ok = await NativeModules.OmiSecureStore?.exportHistory?.(JSON.stringify({ format: 'omi-history-v1', ...history }, null, 2)); if (ok) Alert.alert('History exported', 'Your local conversation history was saved as an Omi JSON file. API keys are not included.'); }
     catch (error) { Alert.alert('Export failed', error instanceof Error ? error.message : 'Could not export history.'); }
@@ -2177,7 +2191,11 @@ function SettingsScreen({ selected, onSelect, compact, themeMode, onThemeMode, n
         <SettingRow title="Desktop mini" detail="Show or hide Omi’s floating avatar." value={miniVisible ? 'Visible' : 'Hidden'} onPress={() => { const next = !miniVisible; void NativeModules.OmiSecureStore?.setMiniVisible?.(next).then((ok: boolean) => { if (ok) setMiniVisible(next); else Alert.alert('Mini unavailable', 'The Omi mini window is not open.'); }).catch(() => Alert.alert('Could not change mini visibility', 'Try again after opening Omi mini.')); }} />
         <Text style={[styles.modelsSectionHeading, { marginTop: 18 }]}>MINI WINDOW SIZE</Text>
         <View style={styles.sizeChoices}>{([['Small', 125], ['Medium', 150], ['Large', 190]] as [string, number][]).map(([label, size]) => <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: miniSize === size }} style={[styles.sizeChoice, miniSize === size && styles.sizeChoiceActive]} onPress={() => { void NativeModules.OmiSecureStore?.setMiniSize?.(size).then((ok: boolean) => { if (ok) setMiniSize(size); else Alert.alert('Mini unavailable', 'Open Omi’s floating mini, then try again.'); }).catch(() => Alert.alert('Could not resize mini', 'Try again after opening Omi mini.')); }}><Text style={[styles.sizeChoiceText, miniSize === size && styles.sizeChoiceTextActive]}>{label}</Text></Pressable>)}</View>
-        <SettingRow title="Avatar identity" detail="Omi fire buddy is the only available avatar." value="Omi" />
+        <Text style={[styles.modelsSectionHeading, { marginTop: 18 }]}>AVATAR IDENTITY</Text>
+        <Text style={styles.settingDetail}>Choose which companion appears in the floating Mini.</Text>
+        <View style={[styles.sizeChoices, { marginTop: 10 }]}>
+          {([['Omi', 'omi'], ['Khushi', 'khushi']] as [string, 'omi' | 'khushi'][]).map(([label, mascot]) => <Pressable key={mascot} accessibilityRole="radio" accessibilityState={{ checked: miniMascot === mascot }} style={[styles.sizeChoice, miniMascot === mascot && styles.sizeChoiceActive]} onPress={() => { void chooseMiniMascot(mascot); }}><Text style={[styles.sizeChoiceText, miniMascot === mascot && styles.sizeChoiceTextActive]}>{label}</Text></Pressable>)}
+        </View>
       </>}
       {selected === 'Appearance' && <>
         <View style={styles.themeSetting}>
