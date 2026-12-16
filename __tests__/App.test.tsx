@@ -133,6 +133,80 @@ test('runs a translated local Mac action only after showing it for approval', as
   }
 });
 
+test('desktop control keeps a task active, accepts steering, saves its result, and remembers session approval', async () => {
+  const previousStore = NativeModules.OmiSecureStore;
+  const previousShortcuts = NativeModules.OmiShortcuts;
+  const startOpenSkyTask = jest.fn(async () => true);
+  const steerOpenSkyTask = jest.fn(async () => true);
+  NativeModules.OmiSecureStore = {
+    getPreference: jest.fn(async key => key === 'desktopControlEnabled' ? 'true' : null),
+    openSkyRuntimeStatus: jest.fn(async () => true),
+    startOpenSkyTask,
+    steerOpenSkyTask,
+    stopOpenSkyTask: jest.fn(async () => true),
+  };
+  NativeModules.OmiShortcuts = { addListener: jest.fn(), removeListeners: jest.fn() };
+  jest.mocked(loadProviders).mockResolvedValueOnce([
+    { ...provider, kind: 'Ollama', model: 'qwen3.5:0.8b', baseUrl: 'http://127.0.0.1:11434' },
+  ]);
+  const app = await mount();
+  try {
+    await draft(app, 'Open Calculator and add 2 + 2');
+    await press(app, 'Send message');
+    expect(startOpenSkyTask).not.toHaveBeenCalled();
+    expect(app.root.findAll(node => node.props.children === 'Allow for this session').length).toBeGreaterThan(0);
+    await press(app, 'Allow permission');
+    expect(startOpenSkyTask).toHaveBeenCalledWith('Open Calculator and add 2 + 2', 'http://127.0.0.1:11434', 'qwen3.5:0.8b', 'omi');
+    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Stop response').length).toBeGreaterThan(0);
+
+    await draft(app, 'Use the result shown in the calculator');
+    await press(app, 'Send instruction to Omi');
+    expect(steerOpenSkyTask).toHaveBeenCalledWith('Use the result shown in the calculator');
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Open Calculator and add 2 + 2']?.at(-1)).toMatchObject({ role: 'user', text: 'Use the result shown in the calculator' });
+
+    await act(async () => { DeviceEventEmitter.emit('OmiOpenSkyEvent', { type: 'finished', answer: 'The result is 4.' }); });
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Open Calculator and add 2 + 2']?.at(-1)).toMatchObject({ role: 'assistant', text: 'The result is 4.' });
+    expect(app.root.findAll(node => node.props.children === 'Desktop Allowed').length).toBeGreaterThan(0);
+
+    await draft(app, 'Open Calendar');
+    await press(app, 'Send message');
+    expect(startOpenSkyTask).toHaveBeenCalledTimes(2);
+    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Allow permission').length).toBe(0);
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previousStore;
+    NativeModules.OmiShortcuts = previousShortcuts;
+  }
+});
+
+test('uses the saved Omi Flow desktop engine when that local engine is ready', async () => {
+  const previousStore = NativeModules.OmiSecureStore;
+  const previousShortcuts = NativeModules.OmiShortcuts;
+  const startOpenSkyTask = jest.fn(async () => true);
+  NativeModules.OmiSecureStore = {
+    getPreference: jest.fn(async key => key === 'desktopControlEnabled' ? 'true' : key === 'desktopEngine' ? 'flow' : null),
+    openSkyRuntimeStatus: jest.fn(async () => true),
+    freefallRuntimeStatus: jest.fn(async () => true),
+    startOpenSkyTask,
+    stopOpenSkyTask: jest.fn(async () => true),
+  };
+  NativeModules.OmiShortcuts = { addListener: jest.fn(), removeListeners: jest.fn() };
+  jest.mocked(loadProviders).mockResolvedValueOnce([
+    { ...provider, kind: 'Ollama', model: 'qwen3.5:0.8b', baseUrl: 'http://127.0.0.1:11434' },
+  ]);
+  const app = await mount();
+  try {
+    await draft(app, 'Open Calculator');
+    await press(app, 'Send message');
+    await press(app, 'Allow permission');
+    expect(startOpenSkyTask).toHaveBeenCalledWith('Open Calculator', 'http://127.0.0.1:11434', 'qwen3.5:0.8b', 'flow');
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previousStore;
+    NativeModules.OmiShortcuts = previousShortcuts;
+  }
+});
+
 test('copies the original prompt and reply and preserves indentation in code blocks', async () => {
   const previous = NativeModules.OmiSecureStore;
   const copyText = jest.fn(async () => true);

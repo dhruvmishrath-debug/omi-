@@ -14,8 +14,8 @@ const starters = [
 ];
 const slots = ['10:00 AM', '11:30 AM', '1:00 PM', '2:30 PM', '4:00 PM'];
 
-export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenChat, onOpenSkyConfirm}: {
-  workspace: string; providers: ProviderConfig[]; onChooseWorkspace: () => void; onOpenChat: (prompt: string) => void;
+export function StudioScreen({workspace, providers, desktopEngine = 'omi', desktopEngineReady = false, onSetupDesktopControl = async () => false, onChooseWorkspace, onOpenChat, onOpenSkyConfirm}: {
+  workspace: string; providers: ProviderConfig[]; desktopEngine?: 'omi' | 'flow'; desktopEngineReady?: boolean; onSetupDesktopControl?: () => Promise<boolean>; onChooseWorkspace: () => void; onOpenChat: (prompt: string) => void;
   onOpenSkyConfirm: (description: string) => Promise<boolean>;
 }) {
   const p = usePalette();
@@ -56,10 +56,7 @@ export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenCha
     && /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(provider.baseUrl)
     && /(?:vision|qwen3\.5|qwen2\.5-vl|gemma3|llava|minicpm-v)/i.test(provider.model));
 
-  useEffect(() => {
-    const status = NativeModules.OmiSecureStore?.openSkyRuntimeStatus?.();
-    status?.then((ready: boolean) => setOpenSkyReady(Boolean(ready))).catch(() => {});
-  }, []);
+  useEffect(() => { setOpenSkyReady(desktopEngineReady); }, [desktopEngineReady]);
 
   useEffect(() => {
     const emitter = NativeModules.OmiShortcuts ? new NativeEventEmitter(NativeModules.OmiShortcuts) : null;
@@ -199,14 +196,12 @@ export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenCha
 
     {tool === 'live' && <View style={[s.card, {backgroundColor: p.panel, borderColor: p.line}]}>
       <Text style={[s.heading, {color: p.text}]}>Live Desk</Text>
-      <Text style={[s.copy, {color: p.muted}]}>Omi can use a local vision model to view this screen and operate the mouse or keyboard. Screenshots and task text stay on this Mac. Sensitive actions pause for your approval. Microphone and always-on listening stay off.</Text>
-      <View style={[s.scene, {backgroundColor: p.elevated, borderColor: p.outline}]}><Text style={{fontSize: 28, marginBottom: 10}}>◉</Text><Text style={[s.subhead, {color: p.text}]}>Local screen session</Text><Text style={[s.copy, {color: p.muted}]}>{openSkyProvider ? `Ready to use ${openSkyProvider.model} through your local model server.` : 'Choose a local vision model such as qwen3.5, gemma3, or a vision model in Settings → Models.'} macOS may ask for Screen Recording and Accessibility access.</Text></View>
+      <Text style={[s.copy, {color: p.muted}]}>Omi can use a local vision model to view this screen and operate the mouse or keyboard. Screenshots and task text stay on this Mac. Approval lasts for this Omi session; sensitive actions still pause for your approval. You can send follow-up instructions while Omi works. Microphone and always-on listening stay off.</Text>
+      <View style={[s.scene, {backgroundColor: p.elevated, borderColor: p.outline}]}><Text style={{fontSize: 28, marginBottom: 10}}>◉</Text><Text style={[s.subhead, {color: p.text}]}>Local screen session</Text><Text style={[s.copy, {color: p.muted}]}>{openSkyProvider ? 'Ready to use your local vision model.' : 'Choose a local vision model in Settings → Models.'} macOS may ask for Screen Recording, Accessibility, and Input Monitoring access.</Text></View>
       <Field label="What should Omi help with?" value={livePrompt} onChangeText={setLivePrompt} placeholder="Describe the task…" multiline />
       {!openSkyReady ? <Primary label={openSkyBusy ? 'Setting up…' : 'Set up desktop control'} disabled={openSkyBusy} onPress={() => {
         setOpenSkyBusy(true); setOpenSkyError(''); setOpenSkyStatus('Preparing Omi desktop control…');
-        void NativeModules.OmiSecureStore?.setupOpenSkyRuntime?.().then(() => { setOpenSkyReady(true); setOpenSkyBusy(false); setOpenSkyStatus('Desktop control is ready on this Mac.'); }).catch((error: unknown) => {
-          setOpenSkyBusy(false); setOpenSkyStatus('Setup did not finish'); setOpenSkyError(error instanceof Error ? error.message : 'Could not set up desktop control.');
-        });
+        void onSetupDesktopControl().then(ready => { setOpenSkyReady(ready); setOpenSkyBusy(false); setOpenSkyStatus(ready ? 'Desktop control is ready on this Mac.' : 'The selected engine is not ready yet. Check its setup requirements.'); });
       }} /> : <View style={s.row}>
         <Primary label={openSkyBusy ? 'Omi is working…' : 'Start local desktop task'} disabled={openSkyBusy || !livePrompt.trim() || !openSkyProvider} onPress={() => {
           if (!openSkyProvider) return;
@@ -214,7 +209,7 @@ export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenCha
           void onOpenSkyConfirm('Omi will capture the screen and control the mouse/keyboard for this task. Screen images and task text go only to your local model server. Sensitive actions will ask before running.').then(async allowed => {
             if (!allowed) return;
             setOpenSkyBusy(true); setOpenSkyError(''); setOpenSkyAnswer(''); setOpenSkySteps([]); setOpenSkyStatus('Omi is starting…');
-            try { await NativeModules.OmiSecureStore?.startOpenSkyTask?.(livePrompt.trim(), selectedLocalModel.baseUrl, selectedLocalModel.model); }
+            try { await NativeModules.OmiSecureStore?.startOpenSkyTask?.(livePrompt.trim(), selectedLocalModel.baseUrl, selectedLocalModel.model, desktopEngine); }
             catch (error) { setOpenSkyBusy(false); setOpenSkyError(error instanceof Error ? error.message : 'Could not start desktop control.'); }
           });
         }} />

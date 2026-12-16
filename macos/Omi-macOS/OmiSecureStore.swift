@@ -77,6 +77,18 @@ class OmiSecureStore: NSObject {
     return candidates.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("opensky/__init__.py").path) }
   }
 
+  private static func freefallRootDirectory() -> URL? {
+    if let resources = Bundle.main.resourceURL {
+      let bundled = resources.appendingPathComponent("freefall-root", isDirectory: true)
+      if FileManager.default.fileExists(atPath: bundled.appendingPathComponent("src/freefall/__init__.py").path) { return bundled }
+    }
+    let candidates = [
+      URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("vendor/freefall", isDirectory: true),
+      URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop/omi--main/vendor/freefall", isDirectory: true),
+    ]
+    return candidates.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("src/freefall/__init__.py").path) }
+  }
+
   @objc(setupOpenSkyRuntime:rejecter:)
   func setupOpenSkyRuntime(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.global(qos: .userInitiated).async {
@@ -105,8 +117,19 @@ class OmiSecureStore: NSObject {
         }
         Self.openSkyEvent(["type": "status", "text": "Installing local screen-control libraries…"])
         try Self.runSetupCommand(venvPython, ["-m", "pip", "install", "--disable-pip-version-check", "openai>=1.40", "mss>=9.0", "Pillow>=10.0", "pyautogui>=0.9.54", "pyperclip>=1.8", "pynput>=1.7.6", "keyring>=24"])
+        var flowReady = false
+        if let freefall = Self.freefallRootDirectory() {
+          Self.openSkyEvent(["type": "status", "text": "Preparing Omi’s second local desktop engine…"])
+          do {
+            try Self.runSetupCommand(venvPython, ["-m", "pip", "install", "--disable-pip-version-check", "-e", freefall.path])
+            try Data("ready".utf8).write(to: runtime.appendingPathComponent(".omi-flow-ready"), options: .atomic)
+            flowReady = true
+          } catch {
+            Self.openSkyEvent(["type": "status", "text": "The second desktop engine could not be prepared. The primary local engine is still available."])
+          }
+        }
         try Data("ready".utf8).write(to: venvURL.appendingPathComponent(".omi-ready"), options: .atomic)
-        resolve(["ready": true, "runtime": venvURL.path, "source": source.path, "python": version])
+        resolve(["ready": true, "flowReady": flowReady, "runtime": venvURL.path, "source": source.path, "python": version])
       } catch {
         reject("opensky_setup_failed", error.localizedDescription, error)
       }
@@ -142,8 +165,18 @@ class OmiSecureStore: NSObject {
     resolve(ready)
   }
 
-  @objc(startOpenSkyTask:baseUrl:model:resolver:rejecter:)
-  func startOpenSkyTask(_ prompt: String, baseUrl: String, model: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+  @objc(freefallRuntimeStatus:rejecter:)
+  func freefallRuntimeStatus(resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    let ready = ["3.15", "3.13", "3.12", "3.11"].contains { version in
+      let venv = Self.openSkyVenvURL(version)
+      return FileManager.default.isExecutableFile(atPath: venv.appendingPathComponent("bin/python3").path)
+        && FileManager.default.fileExists(atPath: venv.appendingPathComponent(".omi-flow-ready").path)
+    } && Self.freefallRootDirectory() != nil
+    resolve(ready)
+  }
+
+  @objc(startOpenSkyTask:baseUrl:model:engine:resolver:rejecter:)
+  func startOpenSkyTask(_ prompt: String, baseUrl: String, model: String, engine: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     let host = URLComponents(string: baseUrl)?.host?.lowercased() ?? ""
     guard host == "127.0.0.1" || host == "localhost" || host == "::1" else {
       reject("opensky_local_only", "Omi desktop control currently uses local models only, so screen data cannot be sent to a cloud provider.", nil)
@@ -163,6 +196,14 @@ class OmiSecureStore: NSObject {
       reject("opensky_not_ready", "Set up desktop control in Omi first.", nil)
       return
     }
+    let normalizedEngine = engine == "flow" ? "flow" : "omi"
+    let flowIsReady = readyVenv.map { venv in
+      FileManager.default.fileExists(atPath: venv.appendingPathComponent(".omi-flow-ready").path)
+    } ?? false
+    if normalizedEngine == "flow" && !flowIsReady {
+      reject("flow_not_ready", "Set up Omi’s second desktop engine in Settings → Computer Use first.", nil)
+      return
+    }
     Self.openSkyLock.lock()
     if let current = Self.openSkyProcess, current.isRunning {
       Self.openSkyLock.unlock()
@@ -175,7 +216,8 @@ class OmiSecureStore: NSObject {
     var environment = ProcessInfo.processInfo.environment
     environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
     environment["PYTHONUNBUFFERED"] = "1"
-    environment["OMI_OPENSKY_SOURCE"] = source.path
+      environment["OMI_OPENSKY_SOURCE"] = source.path
+      environment["OMI_FREEFALL_SOURCE"] = Self.freefallRootDirectory()?.appendingPathComponent("src", isDirectory: true).path ?? ""
     process.environment = environment
     process.currentDirectoryURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
     let input = Pipe()
@@ -188,7 +230,7 @@ class OmiSecureStore: NSObject {
       Self.openSkyProcess = process
       Self.openSkyInput = input.fileHandleForWriting
       Self.openSkyLock.unlock()
-      let configuration = try JSONSerialization.data(withJSONObject: ["prompt": prompt, "base_url": baseUrl, "model": model])
+      let configuration = try JSONSerialization.data(withJSONObject: ["prompt": prompt, "base_url": baseUrl, "model": model, "engine": normalizedEngine])
       try input.fileHandleForWriting.write(contentsOf: configuration + Data([0x0A]))
       resolve(true)
       DispatchQueue.global(qos: .userInitiated).async {
@@ -224,17 +266,43 @@ class OmiSecureStore: NSObject {
     Self.openSkyLock.lock()
     defer { Self.openSkyLock.unlock() }
     do {
-      try Self.openSkyInput?.write(contentsOf: JSONSerialization.data(withJSONObject: ["allow": allowed]) + Data([0x0A]))
+      try Self.openSkyInput?.write(contentsOf: JSONSerialization.data(withJSONObject: ["type": "confirm", "allow": allowed]) + Data([0x0A]))
       resolve(true)
     } catch { reject("opensky_confirm_failed", error.localizedDescription, error) }
+  }
+
+  @objc(steerOpenSkyTask:resolver:rejecter:)
+  func steerOpenSkyTask(_ text: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    let instruction = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !instruction.isEmpty else {
+      reject("opensky_steer_empty", "Type an instruction for the running desktop task.", nil)
+      return
+    }
+    Self.openSkyLock.lock()
+    defer { Self.openSkyLock.unlock() }
+    guard let process = Self.openSkyProcess, process.isRunning, let input = Self.openSkyInput else {
+      reject("opensky_not_running", "There is no running desktop task to update.", nil)
+      return
+    }
+    do {
+      try input.write(contentsOf: JSONSerialization.data(withJSONObject: ["type": "steer", "text": instruction]) + Data([0x0A]))
+      resolve(true)
+    } catch { reject("opensky_steer_failed", error.localizedDescription, error) }
   }
 
   @objc(stopOpenSkyTask:rejecter:)
   func stopOpenSkyTask(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     Self.openSkyLock.lock()
-    if let process = Self.openSkyProcess, process.isRunning { process.terminate() }
-    Self.openSkyProcess = nil
-    Self.openSkyInput = nil
+    let process = Self.openSkyProcess
+    let input = Self.openSkyInput
+    if let process, process.isRunning {
+      if let command = try? JSONSerialization.data(withJSONObject: ["type": "stop"]) {
+        try? input?.write(contentsOf: command + Data([0x0A]))
+      }
+      DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 1.0) {
+        if process.isRunning { process.terminate() }
+      }
+    }
     Self.openSkyLock.unlock()
     Self.openSkyEvent(["type": "status", "text": "Stopped by you"])
     resolve(true)
