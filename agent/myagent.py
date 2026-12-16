@@ -13,6 +13,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 VERSION = "0.2.0"
 # Set only by an explicit --yes / OMI_AGENT_YES=1. The Omi app sets this after
@@ -78,6 +79,31 @@ def models_route(config):
         return "https://opencode.ai/inference/v1/models"
     return provider_base_url(config) + "/models"
 
+def provider_error(config, url, exc):
+    # Only use known error codes. Raw response bodies may contain secrets or prompts.
+    if config["provider"] == "groq" and urlsplit(url).hostname == "api.groq.com":
+        if exc.code == 401:
+            return "Groq rejected the API key (HTTP 401). Update it in Omi Settings → Models."
+        if exc.code == 403:
+            try:
+                body = json.loads(exc.read(16384))
+                error = body.get("error") if isinstance(body, dict) else None
+                code = error.get("code") if isinstance(error, dict) else None
+            except (ValueError, OSError):
+                code = None
+            if code == "model_permission_blocked_org":
+                return ("Groq blocked this model at the organization level (HTTP 403). "
+                        "Ask your Groq organization admin to allow it, or select another model in Omi.")
+            if code == "model_permission_blocked_project":
+                return ("Groq blocked this model for the API key’s project (HTTP 403). "
+                        "Ask your Groq project admin to allow it, or select another model in Omi.")
+            if code == "model_terms_required":
+                return ("Groq requires model terms to be accepted (HTTP 403). "
+                        "Review them in the Groq console, or select another model in Omi.")
+            return ("Groq denied access (HTTP 403). Check model permissions for your Groq project "
+                    "and organization, or select another model from the chat’s model menu.")
+    return f"Provider returned HTTP {exc.code}. Check the endpoint, model and credentials."
+
 def request(config, route, body=None):
     base, env, _ = PROVIDERS[config["provider"]]
     key = os.getenv(config.get("key_env") or env, "")
@@ -94,8 +120,8 @@ def request(config, route, body=None):
         with urllib.request.urlopen(req, timeout=180) as response:
             return json.load(response)
     except urllib.error.HTTPError as exc:
-        # Provider response bodies can echo credentials or request content.
-        raise RuntimeError(f"Provider returned HTTP {exc.code}. Check the endpoint, model and credentials.") from None
+        with exc:
+            raise RuntimeError(provider_error(config, url, exc)) from None
     except urllib.error.URLError as exc:
         raise RuntimeError(f"Cannot reach the model server: {exc.reason}. For Ollama, start 'ollama serve'.") from None
 
@@ -133,7 +159,12 @@ def tool_definitions(mode):
 def complete(config, messages, mode):
     tools = tool_definitions(mode)
     if config["provider"] != "anthropic":
-        data = request(config, "/chat/completions", {"model": config["model"], "messages": messages, "tools": tools, "stream": False})
+        payload = {"model": config["model"], "messages": messages, "tools": tools, "stream": False}
+        if config["provider"] == "ollama" and config["model"] == "qwen3.5:0.8b":
+            payload["reasoning_effort"] = "none"
+        if config["provider"] == "openrouter" and os.getenv("OMI_FAST_MODE"):
+            payload["provider"] = {"sort": "latency"}
+        data = request(config, "/chat/completions", payload)
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError("Provider returned no choices. Check the model ID and endpoint.")
@@ -222,7 +253,8 @@ class Workspace:
             return "File deleted"
         if name in {"execute_terminal", "run_tests"}:
             command = args["command"]
-            print("Command:", command)
+            if not os.getenv("OMI_DESKTOP_PROGRESS"):
+                print("Command:", command)
             if not confirm("Run this command? Shell commands can access files outside the workspace"):
                 return "Denied by user"
             return self.run(command, shell=True)
@@ -261,10 +293,15 @@ class Workspace:
         result = subprocess.run(command, cwd=self.root, shell=shell, capture_output=True, text=True, timeout=240)
         return f"Exit {result.returncode}\n{(result.stdout + result.stderr)[-20000:]}"
 
+def progress(label):
+    if os.getenv("OMI_DESKTOP_PROGRESS"):
+        print("OmiStep " + json.dumps(label), file=sys.stderr, flush=True)
+
 def agent(config, workspace, messages, prompt, emit=print):
     messages.append({"role": "user", "content": prompt})
     for step in range(12):
         print(f"Thinking · step {step + 1}", file=sys.stderr)
+        progress(f"Waiting for model · step {step + 1}")
         message = complete(config, messages, workspace.mode)
         messages.append(message)
         if message.get("content"):
@@ -274,13 +311,42 @@ def agent(config, workspace, messages, prompt, emit=print):
             return message.get("content")
         for index, call in enumerate(calls):
             call.setdefault("id", f"omi-{step}-{index}")
+            step_id = f"{step}-{index}"
             fn = call["function"]
             print(f"Tool · {fn['name']}", file=sys.stderr)
             try:
                 args = fn["arguments"]
-                result = workspace.execute(fn["name"], json.loads(args) if isinstance(args, str) else args)
+                args = json.loads(args) if isinstance(args, str) else args
+                name = fn["name"]
+                if not isinstance(args, dict):
+                    raise ValueError("Invalid tool arguments")
+                shell = name in {"execute_terminal", "run_tests"}
+                target = Path(str(args.get("path", ""))).name or "workspace"
+                action = {"list_directory": "List files in", "read_file": "Read", "write_file": "Write",
+                          "edit_file": "Edit", "delete_file": "Delete"}.get(name)
+                label = (action + " " + target if action else
+                         "Search for " + str(args.get("query", "")) if name == "search_content" else
+                         name.replace("_", " ").capitalize())
+                command = str(args.get("command", ""))[:800] if shell else ""
+                progress({"label": label[:140], "command": command, "stepID": step_id})
+                result = workspace.execute(name, args)
+                detail = {"stepID": step_id, "label": label[:140]}
+                if shell and result.startswith("Exit "):
+                    status, _, output = result.partition("\n")
+                    detail.update(label=status, command=command, output=output[:4000], exit=status[5:])
+                elif result.startswith("Denied by user"):
+                    detail["label"] = "Action declined"
+                else:
+                    if name in READ_ONLY:
+                        detail["output"] = result[:4000]
+                    if name == "search_content":
+                        detail["label"] = label.replace("Search for ", "Searched for ", 1)[:140]
+                    elif name == "list_directory":
+                        detail["label"] = label.replace("List files in ", "Listed files in ", 1)[:140]
+                progress(detail)
             except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as exc:
                 result = f"Tool failed: {exc}"
+                progress({"stepID": step_id, "label": "Tool failed", "output": result[:4000]})
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
     print("Reached the 12-step limit. Review progress before continuing.", file=sys.stderr)
 

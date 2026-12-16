@@ -12,43 +12,16 @@ struct OmiApp: App {
     Window("Omi", id: "main") {
       ReactNativeView(factory: appDelegate.reactNativeFactory)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { openWindow(id: "omi-mini") }
+        .onAppear {
+          appDelegate.showOmiMiniPanel {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+            NSApp.windows.first(where: { $0.title == "Omi" })?.makeKeyAndOrderFront(nil)
+          }
+        }
     }
     .defaultSize(width: 1280, height: 720)
-
-    Window("Omi mini", id: "omi-mini") {
-      OmiDesktopBuddy(onOpen: {
-        openWindow(id: "main")
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.windows.first(where: { $0.title == "Omi" })?.makeKeyAndOrderFront(nil)
-      })
-      .onAppear { configureOmiMiniWindow(attempt: 0) }
-    }
-    .windowStyle(.hiddenTitleBar)
-    .defaultSize(width: 154, height: 156)
-    .windowResizability(.contentSize)
   }
-}
-
-private func configureOmiMiniWindow(attempt: Int) {
-  guard let miniWindow = NSApp.windows.first(where: { $0.title == "Omi mini" }) else {
-    guard attempt < 10 else { return }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { configureOmiMiniWindow(attempt: attempt + 1) }
-    return
-  }
-  miniWindow.level = .floating
-  miniWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-  miniWindow.isOpaque = false
-  miniWindow.backgroundColor = .clear
-  miniWindow.hasShadow = false
-  miniWindow.titlebarAppearsTransparent = true
-  miniWindow.isMovableByWindowBackground = false
-  miniWindow.standardWindowButton(.closeButton)?.isHidden = true
-  miniWindow.standardWindowButton(.miniaturizeButton)?.isHidden = true
-  miniWindow.standardWindowButton(.zoomButton)?.isHidden = true
-  miniWindow.contentView?.wantsLayer = true
-  miniWindow.contentView?.layer?.isOpaque = false
-  miniWindow.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
 }
 
 // MARK: - App Delegate
@@ -56,7 +29,9 @@ private func configureOmiMiniWindow(attempt: Int) {
 class AppDelegate: NSObject, NSApplicationDelegate {
   private var reactNativeDelegate: ReactNativeDelegate!
   var reactNativeFactory: RCTReactNativeFactory!
+  private var miniPanel: NSPanel?
   private var activationObservers: [NSObjectProtocol] = []
+  private var workspaceObservers: [NSObjectProtocol] = []
 
   override init() {
     super.init()
@@ -72,14 +47,97 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     let center = NotificationCenter.default
     activationObservers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: NSApp, queue: .main) { _ in
-      NSApp.windows.first(where: { $0.title == "Omi mini" })?.level = .normal
+      self.updateOmiMiniPanelLevel()
     })
     activationObservers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main) { _ in
-      NSApp.windows.first(where: { $0.title == "Omi mini" })?.level = .floating
+      self.updateOmiMiniPanelLevel()
+    })
+    for name in [NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
+      activationObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+        guard (note.object as? NSWindow)?.title == "Omi" else { return }
+        self?.updateOmiMiniPanelLevel()
+      })
+    }
+    activationObservers.append(center.addObserver(forName: .omiMiniPreferredSizeDidChange, object: nil, queue: .main) { [weak self] note in
+      guard let self,
+            let width = note.userInfo?["width"] as? CGFloat,
+            let height = note.userInfo?["height"] as? CGFloat,
+            width > 0, height > 0,
+            let panel = self.miniPanel else { return }
+      let current = panel.contentView?.frame.size ?? .zero
+      guard abs(current.width - width) > 1 || abs(current.height - height) > 1 else { return }
+      panel.setContentSize(NSSize(width: width, height: height))
+    })
+
+    let workspaceCenter = NSWorkspace.shared.notificationCenter
+    workspaceObservers.append(workspaceCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
+      // Reassert the Mini after macOS finishes bringing another desktop app forward.
+      let activeApp = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      let isOmiActive = activeApp?.bundleIdentifier == Bundle.main.bundleIdentifier
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+        self?.updateOmiMiniPanelLevel(omiIsActive: isOmiActive)
+      }
     })
   }
 
-  deinit { activationObservers.forEach(NotificationCenter.default.removeObserver) }
+  func showOmiMiniPanel(openMain: @escaping () -> Void) {
+    if let miniPanel {
+      if !miniPanel.isVisible { miniPanel.orderFrontRegardless() }
+      return
+    }
+
+    let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+    let panel = NSPanel(
+      contentRect: NSRect(x: screen.maxX - 210, y: screen.maxY - 230, width: 170, height: 170),
+      styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered,
+      defer: false
+    )
+    panel.title = "Omi mini"
+    panel.level = .floating
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    panel.hidesOnDeactivate = false
+    panel.isFloatingPanel = true
+    panel.becomesKeyOnlyIfNeeded = true
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.isMovableByWindowBackground = false
+    panel.acceptsMouseMovedEvents = true
+
+    let hostingView = NSHostingView(rootView: OmiDesktopBuddy(onOpen: openMain))
+    hostingView.sizingOptions = [.preferredContentSize]
+    hostingView.wantsLayer = true
+    hostingView.layer?.isOpaque = false
+    hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+    panel.contentView = hostingView
+
+    miniPanel = panel
+    panel.orderFrontRegardless()
+    updateOmiMiniPanelLevel()
+  }
+
+  private func updateOmiMiniPanelLevel(omiIsActive: Bool = NSApp.isActive) {
+    guard let miniPanel else { return }
+    miniPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    miniPanel.hidesOnDeactivate = false
+    let mainWindow = NSApp.windows.first(where: { $0.title == "Omi" })
+    let mainWindowIsOnScreen = mainWindow.map { $0.isVisible && !$0.isMiniaturized } ?? false
+    if omiIsActive && mainWindowIsOnScreen {
+      miniPanel.level = .normal
+      if let mainWindow {
+        miniPanel.order(.below, relativeTo: mainWindow.windowNumber)
+      }
+    } else {
+      miniPanel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+      if miniPanel.isVisible { miniPanel.orderFrontRegardless() }
+    }
+  }
+
+  deinit {
+    activationObservers.forEach(NotificationCenter.default.removeObserver)
+    workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+  }
 
 }
 

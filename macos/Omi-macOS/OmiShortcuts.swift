@@ -8,8 +8,8 @@ class OmiShortcuts: RCTEventEmitter {
   private var miniObserver: NSObjectProtocol?
   private var fnHeld = false
   private var fnRecording = false
+  private var fnTarget = "mini"
   private var fnStart: DispatchWorkItem?
-  private var fnReleaseCheck: Timer?
 
   override static func requiresMainQueueSetup() -> Bool { true }
   override func supportedEvents() -> [String]? { ["OmiShortcut", "OmiMiniCommand"] }
@@ -20,7 +20,7 @@ class OmiShortcuts: RCTEventEmitter {
       self?.sendEvent(withName: "OmiMiniCommand", body: event.userInfo)
     }
     globalFnMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-      MainActor.assumeIsolated { self?.handleFunctionKey(event) }
+      DispatchQueue.main.async { self?.handleFunctionKey(event) }
     }
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
       if event.type == .flagsChanged {
@@ -77,21 +77,21 @@ class OmiShortcuts: RCTEventEmitter {
   @MainActor
   private func beginFunctionKeyRecording() {
     guard fnHeld else { return }
-    guard CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn),
-          NSApp.windows.contains(where: { $0.title == "Omi mini" && $0.isVisible }) else {
+    guard NSApp.windows.contains(where: { $0.title == "Omi mini" && $0.isVisible }) else {
       endFunctionKeyHold()
       return
     }
-    fnRecording = true
-    OmiMiniStore.shared.send("fnDown", fields: ["text": OmiMiniStore.shared.voiceDraft])
-    // A release may be missed while app focus or system UI changes.
-    let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-      if !CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn) {
-        MainActor.assumeIsolated { self?.endFunctionKeyHold() }
-      }
+    // When the main Omi window is open, Fn dictation should land in its composer.
+    // Keep the destination for the whole hold so release always stops that session.
+    let mainWindowIsOpen = NSApp.windows.contains {
+      $0.title == "Omi" && $0.isVisible && !$0.isMiniaturized
     }
-    fnReleaseCheck = timer
-    RunLoop.main.add(timer, forMode: .common)
+    fnTarget = mainWindowIsOpen ? "main" : "mini"
+    fnRecording = true
+    OmiMiniStore.shared.send("fnDown", fields: [
+      "target": fnTarget,
+      "text": OmiMiniStore.shared.voiceDraft,
+    ])
   }
 
   @MainActor
@@ -99,12 +99,11 @@ class OmiShortcuts: RCTEventEmitter {
     fnHeld = false
     fnStart?.cancel()
     fnStart = nil
-    fnReleaseCheck?.invalidate()
-    fnReleaseCheck = nil
     if fnRecording {
       fnRecording = false
-      OmiMiniStore.shared.send("fnUp")
+      OmiMiniStore.shared.send("fnUp", fields: ["target": fnTarget])
     }
+    fnTarget = "mini"
   }
 
   @objc(updateMiniState:)

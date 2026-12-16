@@ -2,6 +2,15 @@ import SwiftUI
 
 extension Notification.Name {
   static let omiMiniCommand = Notification.Name("OmiMiniCommand")
+  static let omiMiniPreferredSizeDidChange = Notification.Name("OmiMiniPreferredSizeDidChange")
+}
+
+private struct OmiMiniPreferredSizeKey: PreferenceKey {
+  static var defaultValue: CGSize = .zero
+
+  static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+    value = nextValue()
+  }
 }
 
 struct OmiMiniState: Decodable, Equatable {
@@ -73,6 +82,32 @@ final class OmiMiniStore: ObservableObject {
   }
 }
 
+private enum MiniPalette {
+  static let surface = Color(red: 32 / 255, green: 31 / 255, blue: 31 / 255)
+  static let ink = Color(red: 1, green: 0.97, blue: 0.93)
+  static let accent = Color(red: 1, green: 173 / 255, blue: 120 / 255)
+}
+
+private extension View {
+  func miniCard(radius: CGFloat = 18) -> some View {
+    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    return background(MiniPalette.surface, in: shape)
+      .overlay(shape.strokeBorder(.white.opacity(0.14)).allowsHitTesting(false))
+      .shadow(color: .black.opacity(0.2), radius: 5, y: 2)
+  }
+}
+
+private struct MiniHover: ViewModifier {
+  let radius: CGFloat
+  @State private var hovered = false
+
+  func body(content: Content) -> some View {
+    content
+      .background(.white.opacity(hovered ? 0.08 : 0), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+      .onHover { hovered = $0 }
+  }
+}
+
 struct OmiDesktopBuddy: View {
   private enum Mode: String, CaseIterable {
     case ask = "Ask", plan = "Plan", code = "Code"
@@ -93,6 +128,7 @@ struct OmiDesktopBuddy: View {
   let onOpen: () -> Void
   @ObservedObject private var store = OmiMiniStore.shared
   @AppStorage("omi.miniSize") private var miniSize = 150.0
+  @AppStorage("omi.miniMascot") private var miniMascot = "omi"
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var focused: Bool
   @State private var expanded = false
@@ -113,6 +149,9 @@ struct OmiDesktopBuddy: View {
   @State private var copiedLabel: String?
   @State private var copyResetTask: Task<Void, Never>?
   @State private var readReplyID: String?
+  @State private var mascotAnchor: CGPoint?
+  @State private var mascotOffset: CGFloat = 0
+  @State private var opensAbove = false
   @State private var dragStart: CGPoint?
   @State private var lastDragPoint: CGPoint?
   @State private var dragDirection: CGFloat = 0
@@ -120,7 +159,8 @@ struct OmiDesktopBuddy: View {
   @State private var gaze: CGPoint?
   @State private var reaction: OmiMiniState.Outcome?
 
-  private let accent = Color(red: 1, green: 0.68, blue: 0.39)
+  private let accent = MiniPalette.accent
+  private let windowPadding: CGFloat = 8
   private var size: CGFloat { [125.0, 150.0, 190.0].contains(miniSize) ? miniSize : 150 }
   private var state: OmiMiniState { store.state }
   private var activeMic: Bool { state.voice.listening || state.voice.starting }
@@ -144,43 +184,68 @@ struct OmiDesktopBuddy: View {
     expanded || hovering || controlsPinned || optionsOpen || showActivity || showsVoice || hasUnreadReply || !state.status.isEmpty
   }
   private var width: CGFloat {
-    if optionsOpen { return 272 }
-    return showsVoice ? 278 : expanded ? 410 : showActivity ? 346 : max(154, size)
+    if optionsOpen { return 280 }
+    return showsVoice ? 308 : expanded ? 410 : showActivity ? 346 : max(154, size)
   }
-  private var height: CGFloat {
-    let top = size * 0.72 + 54
-    if optionsOpen { return top + 290 }
-    if showsVoice { return top + (state.voice.error.isEmpty ? 76 : 112) }
-    if expanded { return top + (state.approval != nil ? 265 : state.reply?.text.isEmpty == false ? 322 : 154) + (attachments.isEmpty ? 0 : 56) }
-    return top + (showActivity ? 68 : 0)
+
+  @ViewBuilder
+  private var panel: some View {
+    if optionsOpen { miniOptions }
+    else if showsVoice { voicePanel }
+    else if showsComposer { composer }
+    else if showActivity { activityPreview }
+  }
+
+  private var controls: some View {
+    Group {
+      if showControls { toolbar }
+      else { compactHandle }
+    }
+    .frame(height: 42)
+    .offset(x: mascotOffset)
   }
 
   var body: some View {
     VStack(spacing: 7) {
-      mascot
-      Group {
-        if showControls { toolbar }
-        else { compactHandle }
+      if opensAbove {
+        panel
+        controls
       }
-      .frame(height: 42)
-      if optionsOpen {
-        miniOptions
-      } else if showsVoice {
-        voicePanel
-      } else if showsComposer {
-        composer
-      } else if showActivity {
-        activityPreview
+      mascot.offset(x: mascotOffset)
+      if !opensAbove {
+        controls
+        panel
       }
-      Spacer(minLength: 0)
     }
-    .padding(.top, 4)
-    .frame(width: width, height: height, alignment: .top)
+    .padding(.vertical, windowPadding)
+    .frame(width: width)
+    .fixedSize(horizontal: false, vertical: true)
+    .background {
+      GeometryReader { geometry in
+        Color.clear.preference(key: OmiMiniPreferredSizeKey.self, value: geometry.size)
+      }
+    }
+    .onPreferenceChange(OmiMiniPreferredSizeKey.self) { size in
+      guard size.width > 0, size.height > 0 else { return }
+      NotificationCenter.default.post(name: .omiMiniPreferredSizeDidChange, object: nil,
+                                      userInfo: ["width": size.width, "height": size.height])
+    }
     .contentShape(Rectangle())
     .onHover { hovering = $0 }
-    .foregroundStyle(.white)
+    .foregroundStyle(MiniPalette.ink)
     .preferredColorScheme(.dark)
-    .onAppear { store.voiceDraft = draft }
+    .onAppear {
+      store.voiceDraft = draft
+      DispatchQueue.main.async { positionWindow() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { event in
+      guard let window = event.object as? NSWindow, window.title == "Omi mini" else { return }
+      // SwiftUI sizes the window to its actual content, including attachments and replies.
+      DispatchQueue.main.async { positionWindow() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+      positionWindow()
+    }
     .onChange(of: draft) { _, text in store.voiceDraft = text }
     .onChange(of: voiceBusy) { _, busy in
       if busy {
@@ -250,9 +315,9 @@ struct OmiDesktopBuddy: View {
       controlsPinned = true
     } label: {
       Capsule()
-        .fill(.white.opacity(0.15))
-        .overlay(Capsule().strokeBorder(.white.opacity(0.22)))
-        .frame(width: 26, height: 6)
+        .fill(MiniPalette.surface.opacity(0.9))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.3)))
+        .frame(width: 28, height: 6)
         .frame(width: 52, height: 34)
         .contentShape(Rectangle())
     }
@@ -289,8 +354,7 @@ struct OmiDesktopBuddy: View {
           .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.65))
       }
       .padding(.horizontal, 14).frame(height: 55)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19))
-      .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(.white.opacity(0.16)))
+      .miniCard()
       .contentShape(RoundedRectangle(cornerRadius: 19))
     }
     .buttonStyle(.plain)
@@ -313,8 +377,36 @@ struct OmiDesktopBuddy: View {
     }
   }
 
+  // Anchor the pet in screen coordinates so a growing panel can shift away from
+  // the menu bar, Dock and display edges without moving the pet with it.
+  private func positionWindow(at requested: CGPoint? = nil) {
+    guard let window = NSApp.windows.first(where: { $0.title == "Omi mini" }) else { return }
+    let frame = window.frame
+    let cap = size * 0.36 + windowPadding
+    let target = requested ?? mascotAnchor ?? CGPoint(x: frame.midX, y: frame.maxY - cap)
+    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(target) }) ?? window.screen ?? NSScreen.main else { return }
+    let bounds = screen.visibleFrame.insetBy(dx: 4, dy: 4)
+    let inset = max(cap, 66) // Half the toolbar width, including its shadow.
+    let anchor = CGPoint(x: min(max(target.x, bounds.minX + inset), bounds.maxX - inset),
+                         y: min(max(target.y, bounds.minY + cap), bounds.maxY - cap))
+    let above = anchor.y < bounds.midY
+    let desiredY = above ? anchor.y - cap : anchor.y + cap - frame.height
+    let origin = CGPoint(x: min(max(anchor.x - frame.width / 2, bounds.minX), bounds.maxX - frame.width),
+                         y: min(max(desiredY, bounds.minY), bounds.maxY - frame.height))
+    mascotAnchor = anchor
+    mascotOffset = anchor.x - origin.x - frame.width / 2
+    opensAbove = above
+    if frame.origin != origin { window.setFrameOrigin(origin) }
+  }
+
   private var mascot: some View {
-    OmiMascotAnimation(pose: mascotPose, gaze: gaze, dragDirection: dragDirection, reduceMotion: reduceMotion)
+    Group {
+      if miniMascot == "khushi" {
+        KhushiMascotAnimation(pose: mascotPose, gaze: gaze, dragDirection: dragDirection, reduceMotion: reduceMotion)
+      } else {
+        OmiMascotAnimation(pose: mascotPose, gaze: gaze, dragDirection: dragDirection, reduceMotion: reduceMotion)
+      }
+    }
     .frame(width: size * 0.72, height: size * 0.72)
     .contentShape(Rectangle())
     .onContinuousHover { phase in
@@ -328,7 +420,7 @@ struct OmiDesktopBuddy: View {
     }
     .onTapGesture { showComposer() }
     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
-      .onChanged { _ in
+      .onChanged { value in
         guard let window = NSApp.windows.first(where: { $0.title == "Omi mini" }) else { return }
         let pointer = NSEvent.mouseLocation
         if let lastDragPoint, abs(pointer.x - lastDragPoint.x) >= 1 {
@@ -336,10 +428,15 @@ struct OmiDesktopBuddy: View {
         }
         lastDragPoint = pointer
         if dragStart == nil {
-          dragStart = CGPoint(x: pointer.x - window.frame.minX, y: pointer.y - window.frame.minY)
+          let frame = window.frame
+          let cap = size * 0.36 + windowPadding
+          let centerY = opensAbove ? frame.minY + cap : frame.maxY - cap
+          // After this first event both pointer and window use AppKit screen coordinates.
+          dragStart = CGPoint(x: pointer.x - frame.midX - mascotOffset - value.translation.width,
+                              y: pointer.y - centerY + value.translation.height)
         }
         if let dragStart {
-          window.setFrameOrigin(CGPoint(x: pointer.x - dragStart.x, y: pointer.y - dragStart.y))
+          positionWindow(at: CGPoint(x: pointer.x - dragStart.x, y: pointer.y - dragStart.y))
         }
       }
       .onEnded { _ in
@@ -347,10 +444,11 @@ struct OmiDesktopBuddy: View {
         dragStart = nil
         lastDragPoint = nil
         dragDirection = 0
+        if showsComposer { focused = true }
       })
     .help("Click to chat with Omi. Drag to move Mini.")
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Omi mascot")
+    .accessibilityLabel(miniMascot == "khushi" ? "Khushi mascot" : "Omi mascot")
     .accessibilityValue(mascotPose.accessibilityText)
     .accessibilityAddTraits(.isButton)
     .accessibilityAction { showComposer() }
@@ -358,7 +456,7 @@ struct OmiDesktopBuddy: View {
 
   private var toolbar: some View {
     HStack(spacing: 3) {
-      iconButton("square.and.pencil", title: showsComposer ? "Collapse Mini" : "Compose in Mini", selected: showsComposer) {
+      iconButton(showsComposer ? (opensAbove ? "chevron.down" : "chevron.up") : "square.and.pencil", title: showsComposer ? "Collapse Mini" : "Compose in Mini", selected: showsComposer) {
         if showsComposer { collapse() }
         else { optionsOpen = false; showComposer() }
       }
@@ -380,9 +478,7 @@ struct OmiDesktopBuddy: View {
       }
     }
     .padding(4)
-    .background(.thinMaterial, in: Capsule())
-    .overlay(Capsule().strokeBorder(.white.opacity(0.19)))
-    .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+    .miniCard(radius: 21)
   }
 
   private var voicePanel: some View {
@@ -406,8 +502,7 @@ struct OmiDesktopBuddy: View {
       iconButton("xmark", title: "Close dictation") { collapse() }
     }
     .padding(10)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.16)))
+    .miniCard()
     .padding(.horizontal, 8)
   }
 
@@ -443,18 +538,16 @@ struct OmiDesktopBuddy: View {
         }
         optionRow("Open Omi", icon: "arrow.up.right.square") { openInOmi() }
         Divider().padding(.vertical, 3)
-        Text("Mini size")
-          .font(.system(size: 11, weight: .semibold))
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 8)
-          .padding(.bottom, 2)
-        HStack(spacing: 4) {
+        choices("Mascot") {
+          mascotOption("Omi", value: "omi")
+          mascotOption("Khushi", value: "khushi")
+        }
+        choices("Mini size") {
           sizeOption("Small", value: 125)
           sizeOption("Medium", value: 150)
           sizeOption("Large", value: 190)
         }
-        .padding(3)
-        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.top, 6)
         Divider().padding(.vertical, 3)
         optionRow(controlsPinned ? "Unpin controls" : "Pin controls", icon: controlsPinned ? "pin.slash" : "pin") {
           controlsPinned.toggle()
@@ -463,20 +556,22 @@ struct OmiDesktopBuddy: View {
         optionRow("Hide Mini", icon: "eye.slash") {
           collapse()
           NSApp.windows.first(where: { $0.title == "Omi mini" })?.orderOut(nil)
+          store.send("miniHidden")
         }
       }
     }
     .padding(10)
-    .frame(width: 248)
-    .background(Color(red: 0.14, green: 0.13, blue: 0.13), in: RoundedRectangle(cornerRadius: 14))
-    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.17)))
+    .frame(width: 264)
+    .miniCard()
   }
 
   private func optionRow(_ title: String, icon: String, trailingIcon: String? = nil, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       HStack(spacing: 8) {
-        Image(systemName: icon).frame(width: 17)
-        Text(title).lineLimit(1)
+        Image(systemName: icon)
+          .foregroundStyle(MiniPalette.ink.opacity(0.75))
+          .frame(width: 18)
+        Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
         Spacer(minLength: 2)
         if let trailingIcon { Image(systemName: trailingIcon).font(.system(size: 10)) }
       }
@@ -484,46 +579,76 @@ struct OmiDesktopBuddy: View {
       .padding(.horizontal, 8)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.borderless)
+    .buttonStyle(.plain)
+    .modifier(MiniHover(radius: 8))
+  }
+
+  private func choices<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text(title)
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(MiniPalette.ink.opacity(0.69))
+        .padding(.horizontal, 6)
+      HStack(spacing: 3, content: content)
+        .padding(3)
+        .background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
   }
 
   private func sizeOption(_ title: String, value: Double) -> some View {
-    let selected = size == value
-    return Button {
-      optionsOpen = false
+    choice(title, selected: size == value) {
       miniSize = value
-    } label: {
-      Text(title)
-        .font(.system(size: 12, weight: selected ? .semibold : .regular))
-        .lineLimit(1)
-        .frame(maxWidth: .infinity, minHeight: 28)
-        .background(selected ? accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
-        .foregroundStyle(selected ? accent : .white)
-        .contentShape(Rectangle())
+      store.send("sizeChanged", fields: ["size": value])
+      optionsOpen = false
+    }
+  }
+
+  private func mascotOption(_ title: String, value: String) -> some View {
+    choice(title, selected: miniMascot == value) {
+      miniMascot = value
+      store.send("mascotChanged", fields: ["mascot": value])
+    }
+  }
+
+  private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        if selected { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+        Text(title).font(.system(size: 12, weight: .medium))
+      }
+      .lineLimit(1)
+      .frame(maxWidth: .infinity, minHeight: 28)
+      .background(selected ? accent.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: 7))
+      .foregroundStyle(selected ? accent : MiniPalette.ink.opacity(0.8))
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .modifier(MiniHover(radius: 7))
+    .accessibilityLabel(title)
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
-  private var composer: some View {
-    VStack(alignment: .leading, spacing: 9) {
-      HStack {
-        Text(state.chat ?? "New chat")
-          .font(.system(size: 12, weight: .semibold))
-          .lineLimit(1)
-          .accessibilityAddTraits(.isHeader)
-        Spacer(minLength: 6)
-        if state.chat != nil {
-          Button { navigateToChat(nil) } label: {
-            Label("New chat", systemImage: "plus")
-          }
-          .buttonStyle(.plain)
-          .foregroundStyle(accent)
-          .font(.system(size: 12, weight: .semibold))
+  private var composerHeader: some View {
+    HStack(spacing: 6) {
+      Image(systemName: "bubble.left")
+        .foregroundStyle(accent)
+      Text(state.chat ?? "New chat")
+        .lineLimit(1)
+        .accessibilityAddTraits(.isHeader)
+      Spacer(minLength: 4)
+      if state.chat != nil {
+        iconButton("square.and.pencil", title: "New chat", compact: true) { navigateToChat(nil) }
           .disabled(!canNavigate)
-        }
       }
-      .frame(minHeight: 23)
+      iconButton("arrow.up.right", title: "Open chat in Omi", compact: true) { openInOmi() }
+      iconButton("xmark", title: "Collapse Mini", compact: true) { collapse() }
+    }
+    .font(.system(size: 13, weight: .semibold))
+  }
+
+  private var composer: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      composerHeader
       if let approval = state.approval {
         VStack(alignment: .leading, spacing: 8) {
           Label(approval.title, systemImage: "lock.shield")
@@ -555,7 +680,6 @@ struct OmiDesktopBuddy: View {
               }
               .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Copy code")
             }
-            iconButton("arrow.up.right.square", title: "Open chat in Omi") { openInOmi() }
           }
           HStack {
             Text(reply.prompt).font(.system(size: 11)).foregroundStyle(.white.opacity(0.66))
@@ -566,86 +690,112 @@ struct OmiDesktopBuddy: View {
           ScrollView {
             let formatted = try? AttributedString(markdown: reply.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
             Text(formatted ?? AttributedString(reply.text))
-              .font(.system(size: 13)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-          }.frame(height: 117)
+              .font(.system(size: 13)).lineSpacing(3)
+              .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+          }.frame(height: 112)
         }
       }
       if !attachments.isEmpty { attachmentStrip }
-      HStack(spacing: 8) {
-        TextField(state.chat == nil ? "Ask Omi…" : "Write a follow-up…", text: $draft, axis: .vertical)
-          .textFieldStyle(.plain).font(.system(size: 14))
-          .lineLimit(1...2).focused($focused)
-          .accessibilityLabel("Message Omi Mini")
-          .onSubmit(sendDraft)
-        if !draft.isEmpty { copyButton("Copy draft", text: draft) }
-        iconButton("arrow.up", title: "Send message", selected: canSend, action: sendDraft)
-          .keyboardShortcut(.return, modifiers: [.command])
-          .disabled(!canSend)
-      }
-      .padding(.horizontal, 6).padding(.vertical, 3)
-      .background(.white.opacity(0.085), in: RoundedRectangle(cornerRadius: 12))
-      HStack(spacing: 8) {
-        Menu {
-          Button("Files and folders", systemImage: "paperclip", action: pickAttachments)
-            .disabled(attachments.count >= 6)
-          Button("Choose workspace", systemImage: "folder") { store.send("chooseWorkspace") }
-          Divider()
-          ForEach(Mode.allCases, id: \.self) { option in
-            Button { mode = option } label: {
-              if mode == option { Label(option.rawValue, systemImage: "checkmark") }
-              else { Text(option.rawValue) }
-            }
-          }
-          Divider()
-          Menu("Work starters") {
-            ForEach(state.tools) { tool in
-              Button(tool.label) {
-                mode = .code
-                if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = tool.prompt }
-                focused = true
-              }
-            }
-          }
-          Menu("Omi tools") {
-            Button("Image generation") { openTool("images") }
-            Button("Automations") { openTool("automations") }
-            Button("Computer actions") { openTool("computer") }
-            Button("Integrations") { openTool("integrations") }
-          }
-        } label: {
-          Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(mode == .ask ? .white : accent).frame(width: 24, height: 24)
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help("Add to composer · \(mode.rawValue) mode")
-        .accessibilityLabel("Add to composer")
-        .disabled(!canNavigate)
-        Menu {
-          ForEach(Access.allCases, id: \.self) { option in
-            Button { store.send("setAccess", fields: ["access": option.rawValue]) } label: {
-              if state.access == option.rawValue { Label(option.title, systemImage: "checkmark") }
-              else { Text(option.title) }
-            }
-          }
-        } label: {
-          Text((Access(rawValue: state.access) ?? .ask).title)
-            .font(.system(size: 11)).foregroundStyle(state.access == Access.full.rawValue ? accent : .white.opacity(0.82))
-            .lineLimit(1)
-        }
-        .menuStyle(.borderlessButton).fixedSize()
-        .help("Action approvals")
-        .disabled(!canNavigate)
-        Spacer(minLength: 0)
-        Text(footer)
-          .font(.system(size: 11)).lineLimit(2)
-          .foregroundStyle(footerIsError ? accent : .white.opacity(0.68))
-          .help(footer)
-      }
+      composerInput
+      composerFooter
     }
     .padding(12)
-    .background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 17))
-    .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(.white.opacity(0.18)))
+    .miniCard()
     .padding(.horizontal, 8)
+  }
+
+  private var composerInput: some View {
+    HStack(spacing: 8) {
+      TextField(state.chat == nil ? "Ask Omi…" : "Write a follow-up…", text: $draft, axis: .vertical)
+        .textFieldStyle(.plain).font(.system(size: 14))
+        .lineLimit(1...3).focused($focused)
+        .accessibilityLabel("Message Omi Mini")
+        .onSubmit(sendDraft)
+      if !draft.isEmpty { copyButton("Copy draft", text: draft) }
+      Button(action: sendDraft) {
+        Image(systemName: "arrow.up")
+          .font(.system(size: 15, weight: .bold))
+          .foregroundStyle(canSend ? MiniPalette.surface : MiniPalette.ink.opacity(0.5))
+          .frame(width: 32, height: 32)
+          .background(canSend ? accent : .white.opacity(0.09), in: Circle())
+      }
+      .buttonStyle(.plain)
+      .keyboardShortcut(.return, modifiers: [.command])
+      .accessibilityLabel("Send message")
+      .help("Send message (⌘↩)")
+      .disabled(!canSend)
+    }
+    .padding(.leading, 12).padding(.trailing, 7).padding(.vertical, 7)
+    .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous)
+      .strokeBorder(focused ? accent.opacity(0.66) : .white.opacity(0.1))
+      .allowsHitTesting(false))
+  }
+
+  private var composerFooter: some View {
+    HStack(spacing: 8) {
+      Menu {
+        Button("Files and folders", systemImage: "paperclip", action: pickAttachments)
+          .disabled(attachments.count >= 6)
+        Button("Choose workspace", systemImage: "folder") { store.send("chooseWorkspace") }
+        Divider()
+        ForEach(Mode.allCases, id: \.self) { option in
+          Button { mode = option } label: {
+            if mode == option { Label(option.rawValue, systemImage: "checkmark") }
+            else { Text(option.rawValue) }
+          }
+        }
+        Divider()
+        Menu("Work starters") {
+          ForEach(state.tools) { tool in
+            Button(tool.label) {
+              mode = .code
+              if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = tool.prompt }
+              focused = true
+            }
+          }
+        }
+        Menu("Omi tools") {
+          Button("Image generation") { openTool("images") }
+          Button("Automations") { openTool("automations") }
+          Button("Computer actions") { openTool("computer") }
+          Button("Integrations") { openTool("integrations") }
+        }
+      } label: {
+        HStack(spacing: 5) {
+          Image(systemName: "plus")
+          Text(mode.rawValue)
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(mode == .ask ? MiniPalette.ink : accent)
+        .padding(.horizontal, 8).frame(height: 26)
+        .background(.white.opacity(0.065), in: Capsule())
+      }
+      .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+      .help("Add to composer · \(mode.rawValue) mode")
+      .accessibilityLabel("Add to composer")
+      .disabled(!canNavigate)
+      Menu {
+        ForEach(Access.allCases, id: \.self) { option in
+          Button { store.send("setAccess", fields: ["access": option.rawValue]) } label: {
+            if state.access == option.rawValue { Label(option.title, systemImage: "checkmark") }
+            else { Text(option.title) }
+          }
+        }
+      } label: {
+        Text((Access(rawValue: state.access) ?? .ask).title)
+          .font(.system(size: 11)).foregroundStyle(state.access == Access.full.rawValue ? accent : .white.opacity(0.82))
+          .lineLimit(1)
+      }
+      .menuStyle(.borderlessButton).fixedSize()
+      .help("Action approvals")
+      .disabled(!canNavigate)
+      Spacer(minLength: 0)
+      Text(footer)
+        .font(.system(size: 11)).lineLimit(2)
+        .foregroundStyle(footerIsError ? accent : .white.opacity(0.68))
+        .help(footer)
+    }
   }
 
   private var attachmentStrip: some View {
@@ -697,7 +847,7 @@ struct OmiDesktopBuddy: View {
   }
 
   private func copyButton(_ label: String, text: String) -> some View {
-    iconButton(copiedLabel == label ? "checkmark" : "document.on.document", title: label) {
+    iconButton(copiedLabel == label ? "checkmark" : "doc.on.doc", title: label, compact: true) {
       copy(label, text: text)
     }
   }
@@ -714,18 +864,24 @@ struct OmiDesktopBuddy: View {
     }
   }
 
-  private func iconButton(_ symbol: String, title: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
-        .frame(width: 34, height: 34)
-        .background(selected ? accent.opacity(0.24) : .clear, in: RoundedRectangle(cornerRadius: 10))
-        .foregroundStyle(selected ? accent : .white)
+  private func iconButton(_ symbol: String, title: String, selected: Bool = false, compact: Bool = false, action: @escaping () -> Void) -> some View {
+    let side: CGFloat = compact ? 26 : 34
+    return Button(action: action) {
+      Image(systemName: symbol)
+        .font(.system(size: compact ? 12 : 15, weight: .semibold))
+        .frame(width: side, height: side)
+        .background(selected ? accent.opacity(0.17) : .clear, in: Circle())
+        .foregroundStyle(selected ? accent : MiniPalette.ink.opacity(compact ? 0.75 : 0.96))
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain).help(title).accessibilityLabel(title)
+    .buttonStyle(.plain)
+    .modifier(MiniHover(radius: side / 2))
+    .help(title)
+    .accessibilityLabel(title)
   }
 
   private func showComposer() {
+    optionsOpen = false
     if activeMic { store.send("stopDictation") }
     voiceOpen = false
     expanded = true

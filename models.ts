@@ -12,7 +12,9 @@ export type ProviderKind = 'OpenCode CLI' | 'OpenCode Console' | 'OpenAI' | 'Ant
 export type ProviderConfig = { id: string; kind: ProviderKind; label: string; baseUrl: string; model: string };
 export const OMI_LOCAL_MODEL = 'omi-local:v1';
 export const OMI_LOCAL_URL = 'http://127.0.0.1:11434/v1';
-export type ChatTurn = { role: 'user' | 'assistant'; text: string; timestamp?: number };
+// Keep terminal transcripts out of serialized history and provider payloads.
+export type WorkStep = string | {label: string; stepID?: string; command?: string; output?: string; exit?: string; toJSON(): string};
+export type ChatTurn = { role: 'user' | 'assistant'; text: string; timestamp?: number; work?: { steps: WorkStep[]; seconds: number } };
 export type Attachment = { path: string; name: string; kind: 'folder' | 'image' | 'file' };
 export type AttachmentContent = Attachment & { text?: string; image?: string };
 export type LocalHistory = { tasks: string[]; conversations: Record<string, ChatTurn[]>; archivedTasks?: string[] };
@@ -239,7 +241,60 @@ async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs =
   }
 }
 
-export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], directory = '', mode = 'Ask', attachments: AttachmentContent[] = [], signal?: AbortSignal): Promise<string> {
+function streamChat(url: string, headers: Record<string, string>, payload: Record<string, unknown>,
+                    preview: (text: string) => void, signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let offset = 0, answer = '', done = false, lastPaint = 0;
+    const cancel = () => { xhr.abort(); reject(new Error('Stopped by you.')); };
+    const read = (final: boolean) => {
+      if (xhr.status !== 200) return;
+      const raw = xhr.responseText;
+      const end = final ? raw.length : raw.lastIndexOf('\n') + 1;
+      if (end <= offset) return;
+      const lines = raw.slice(offset, end).split('\n');
+      offset = end;
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const value = line.slice(5).trim();
+        if (value === '[DONE]') { done = true; continue; }
+        if (!value) continue;
+        const event = JSON.parse(value);
+        if (event.error) throw new Error(event.error.message || 'OpenRouter interrupted the reply.');
+        const choice = event.choices?.[0];
+        if (choice?.delta?.content) answer += choice.delta.content;
+        if (choice?.finish_reason) done = true;
+      }
+      if (answer && Date.now() - lastPaint >= 100) { preview(answer); lastPaint = Date.now(); }
+    };
+    xhr.open('POST', url);
+    xhr.timeout = 45000;
+    Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
+    xhr.onprogress = () => {
+      try { read(false); } catch (error) { reject(error); xhr.abort(); }
+    };
+    xhr.onerror = () => reject(new Error('Lost connection to OpenRouter.'));
+    xhr.ontimeout = () => reject(new Error('OpenRouter timed out after 45 seconds. Try another model.'));
+    xhr.onloadend = () => signal?.removeEventListener('abort', cancel);
+    xhr.onload = () => {
+      try {
+        if (xhr.status !== 200 || xhr.responseText.trimStart().startsWith('{')) {
+          const data = JSON.parse(xhr.responseText);
+          if (xhr.status === 200 && data.choices?.[0]?.message?.content) return resolve(data.choices[0].message.content);
+          throw new Error(data.error?.message || 'OpenRouter returned HTTP ' + xhr.status);
+        }
+        read(true);
+        if (!done || !answer.trim()) throw new Error('OpenRouter did not complete the reply.');
+        resolve(answer.trim());
+      } catch (error) { reject(error); }
+    };
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener('abort', cancel);
+    xhr.send(JSON.stringify({...payload, stream: true}));
+  });
+}
+
+export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], directory = '', mode = 'Ask', attachments: AttachmentContent[] = [], signal?: AbortSignal, progressID = '', preview?: (text: string) => void, fast = false): Promise<string> {
   const images = attachments.filter(item => item.image);
   if (provider.kind === 'OpenCode CLI') {
     const run = NativeModules.OmiSecureStore?.runOpenCode;
@@ -251,10 +306,10 @@ export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], d
       const runWithFiles = NativeModules.OmiSecureStore?.runOpenCodeWithFiles;
       if (!runWithFiles) throw new Error('This build of Omi cannot attach images to OpenCode.');
       if (signal?.aborted) throw new Error('Stopped by you.');
-      return runWithFiles(prompt, directory, provider.model, agent, images.map(item => item.path));
+      return runWithFiles(prompt, directory, provider.model, agent, images.map(item => item.path), progressID);
     }
     if (signal?.aborted) throw new Error('Stopped by you.');
-    return run(prompt, directory, provider.model, agent);
+    return run(prompt, directory, provider.model, agent, progressID);
   }
   await prepareOllama(provider.kind, provider.baseUrl);
   if (signal?.aborted) throw new Error('Stopped by you.');
@@ -278,10 +333,10 @@ export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], d
     }
     const prompt = turns.map(turn => `${turn.role === 'user' ? 'User' : 'Assistant'}: ${turn.text}`).join('\n\n');
     if (signal?.aborted) throw new Error('Stopped by you.');
-    return runMyAgent(prompt, directory, terminalKey, provider.model, provider.baseUrl, key, mode === 'Code' ? 'auto' : 'plan');
+    return runMyAgent(prompt, directory, terminalKey, provider.model, provider.baseUrl, key, mode === 'Code' ? 'auto' : 'plan', progressID);
   }
   if (mode === 'Code') throw new Error('Choose a workspace folder before using Code mode. Use the branch/workspace button near the top.');
-  const identity = 'You are Omi, the user’s assistant. The selected provider supplies your intelligence. Answer as Omi. Be truthful when asked which model powers you. Never claim to have executed computer actions without tool results.';
+  const identity = 'You are Omi, the user’s assistant. The selected provider supplies your intelligence. Answer as Omi. For backend identity questions, direct the user to Settings → Models. Never claim to have executed computer actions without tool results.';
   const base = normalizedBase(provider.baseUrl);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   let url: string;
@@ -302,6 +357,13 @@ export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], d
     url = `${base}/chat/completions`;
     if (key) headers.Authorization = `Bearer ${key}`;
     payload = { model: provider.model, messages: [{ role: 'system', content: identity }, ...messages] };
+    if (provider.kind === 'Ollama' && provider.model === 'qwen3.5:0.8b') {
+      payload.reasoning_effort = 'none';
+    }
+  }
+  if (provider.kind === 'OpenRouter' && preview) {
+    if (fast) payload.provider = { sort: 'latency' };
+    return streamChat(url, headers, payload, preview, signal);
   }
   const response = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(payload) }, ['Ollama', 'llama.cpp'].includes(provider.kind) ? 60000 : 45000, signal).catch(error => {
     if (provider.kind === 'Ollama' && error instanceof TypeError) {

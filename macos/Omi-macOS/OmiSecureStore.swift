@@ -8,6 +8,7 @@ import ApplicationServices
 import PDFKit
 import UniformTypeIdentifiers
 import ImageIO
+import Vision
 import CoreImage.CIFilterBuiltins
 
 @objc(OmiSecureStore)
@@ -18,22 +19,29 @@ class OmiSecureStore: NSObject {
   private static var companionInput: FileHandle?
   private static var companionProcess: Process?
   private static var companionActivityDirectory: URL?
+  private static var androidQRPairing: (service: String, password: String, createdAt: Date)?
   private static let mirrorQueue = DispatchQueue(label: "omi.androidMirror")
   private static let codingProcessLock = NSLock()
   private static var codingProcess: Process?
 
-  private static func trackCodingProcess(_ process: Process?) {
+  private static func launchCodingProcess(_ process: Process) throws {
     codingProcessLock.lock()
+    defer { codingProcessLock.unlock() }
+    try process.run()
     codingProcess = process
-    codingProcessLock.unlock()
+  }
+
+  private static func clearCodingProcess(_ process: Process) {
+    codingProcessLock.lock()
+    defer { codingProcessLock.unlock() }
+    if codingProcess === process { codingProcess = nil }
   }
 
   @objc(cancelCodingTask:rejecter:)
   func cancelCodingTask(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     Self.codingProcessLock.lock()
-    let process = Self.codingProcess
+    if let process = Self.codingProcess, process.isRunning { process.terminate() }
     Self.codingProcessLock.unlock()
-    if let process, process.isRunning { process.terminate() }
     resolve(true)
   }
 
@@ -405,8 +413,8 @@ class OmiSecureStore: NSObject {
       process.standardOutput = output
       process.standardError = output
       do {
-        Self.trackCodingProcess(process)
-        try process.run()
+        try Self.launchCodingProcess(process)
+        defer { Self.clearCodingProcess(process) }
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         let response = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -680,6 +688,39 @@ class OmiSecureStore: NSObject {
     }
   }
 
+  @objc(pasteAttachments:rejecter:)
+  func pasteAttachments(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      let pasteboard = NSPasteboard.general
+      var urls = (pasteboard.propertyList(forType: .fileURL) as? [String])?.compactMap(URL.init(string:)) ?? []
+      if urls.isEmpty, let fileNames = pasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String] {
+        urls = fileNames.map { URL(fileURLWithPath: $0) }
+      }
+
+      if urls.isEmpty,
+         let imageType = pasteboard.availableType(from: [.png, .tiff]),
+         let data = pasteboard.data(forType: imageType),
+         let image = NSImage(data: data),
+         let tiff = image.tiffRepresentation,
+         let bitmap = NSBitmapImageRep(data: tiff),
+         let png = bitmap.representation(using: .png, properties: [:]) {
+        do {
+          let directory = FileManager.default.temporaryDirectory.appendingPathComponent("OmiPastedAttachments", isDirectory: true)
+          try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+          let url = directory.appendingPathComponent("image-\(UUID().uuidString).png")
+          try png.write(to: url, options: .atomic)
+          urls = [url]
+        } catch {
+          reject("attachment_paste", "Could not save the pasted image.", error)
+          return
+        }
+      }
+
+      let items = urls.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(6).map(OmiAttachment.describe)
+      resolve(items.map(\.bridgeValue))
+    }
+  }
+
   @objc(createWorkspaceFile:name:text:resolver:rejecter:)
   func createWorkspaceFile(_ workspace: String, name: String, text: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     let allowedExtensions = ["txt", "md", "csv", "json"]
@@ -877,13 +918,79 @@ class OmiSecureStore: NSObject {
     }
   }
 
+  private static func readProgress(_ pipe: Pipe, id: String, openCode: Bool) -> Data {
+    let handle = pipe.fileHandleForReading
+    var data = Data()
+    var offset = 0
+    while true {
+      let chunk = handle.availableData
+      if chunk.isEmpty { break }
+      data.append(chunk)
+      guard !id.isEmpty else { continue }
+      for end in (data.count - chunk.count)..<data.count where data[end] == 10 {
+        let line = data[offset..<end]
+        offset = end + 1
+        var label: String?
+        var details = [String: String]()
+        if openCode {
+          guard let event = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
+          if event["type"] as? String == "step_start" { label = "Omi is working…" }
+          if let part = event["part"] as? [String: Any], let tool = part["tool"] as? String {
+            let state = part["state"] as? [String: Any]
+            let input = state?["input"] as? [String: Any]
+            details["stepID"] = (part["callID"] ?? part["id"]) as? String
+            let path = (input?["filePath"] ?? input?["path"]) as? String
+            let file = path.map { " " + ($0 as NSString).lastPathComponent } ?? ""
+            let query = (input?["pattern"] ?? input?["query"]) as? String ?? ""
+            let status = state?["status"] as? String ?? "reported"
+            if let command = input?["command"] as? String {
+              details["command"] = String(command.prefix(800))
+              let metadata = state?["metadata"] as? [String: Any]
+              if let exit = metadata?["exit"] as? Int { details["exit"] = String(exit) }
+            }
+            if let output = (state?["error"] ?? state?["output"]) as? String {
+              details["output"] = String(output.prefix(4000))
+            }
+            switch tool.lowercased() {
+            case "read": label = "Read" + file
+            case "grep", "glob", "search": label = "Searched for " + query + (file.isEmpty ? "" : " in" + file)
+            case "list": label = "Listed files" + (file.isEmpty ? "" : " in" + file)
+            case "write": label = "Write" + file
+            case "edit": label = "Edit" + file
+            default: label = tool.capitalized + file + " · " + status
+            }
+            if status == "error", let name = label, !name.hasSuffix("error") { label = name + " · error" }
+          }
+        } else if line.starts(with: "OmiStep ".utf8) {
+          let payload = Data(line.dropFirst(8))
+          if let fields = try? JSONDecoder().decode([String: String].self, from: payload) {
+            label = fields["label"]
+            details["command"] = fields["command"]
+            details["output"] = fields["output"]
+            details["exit"] = fields["exit"]
+            details["stepID"] = fields["stepID"]
+          } else {
+            label = try? JSONDecoder().decode(String.self, from: payload)
+          }
+        }
+        if let label {
+          let fields = details.merging(["id": id, "text": String(label.prefix(140))]) { _, new in new }
+          DispatchQueue.main.async {
+            OmiMiniStore.shared.send("progress", fields: fields)
+          }
+        }
+      }
+    }
+    return data
+  }
+
   /// Omi's bundled terminal agent (agent/myagent.py), OpenCode-style.
   /// Free with local Ollama/llama.cpp; with a cloud provider the caller's
   /// Keychain key is passed in the process environment only (never in argv,
   /// never written to myagent's config). `--yes` is set because the app has
   /// already shown its approval dialog for this workspace task.
-  @objc(runMyAgent:directory:provider:model:baseUrl:apiKey:mode:resolver:rejecter:)
-  func runMyAgent(_ prompt: String, directory: String, provider: String, model: String, baseUrl: String, apiKey: String, mode: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+  @objc(runMyAgent:directory:provider:model:baseUrl:apiKey:mode:progressID:resolver:rejecter:)
+  func runMyAgent(_ prompt: String, directory: String, provider: String, model: String, baseUrl: String, apiKey: String, mode: String, progressID: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.global(qos: .userInitiated).async {
       guard let script = Self.findMyAgentScript() else {
         reject("myagent_missing", "Omi's terminal agent (agent/myagent.py) was not found. In a Terminal run `./agent/myagent doctor` from the Omi project, or rebuild Omi, then try Code mode again.", nil)
@@ -902,6 +1009,8 @@ class OmiSecureStore: NSObject {
       var env = ProcessInfo.processInfo.environment
       env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
       env["OMI_AGENT_YES"] = "1"
+      env["OMI_DESKTOP_PROGRESS"] = "1"
+      if progressID.hasPrefix("fast-") { env["OMI_FAST_MODE"] = "1" }
       // Name matches agent/myagent.py PROVIDERS; custom endpoints read OMI_API_KEY.
       let keyEnv: [String: String] = [
         "openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY",
@@ -920,23 +1029,25 @@ class OmiSecureStore: NSObject {
       // EOF instead of a hang if the agent ever tries to prompt.
       process.standardInput = FileHandle.nullDevice
       do {
-        try process.run()
+        try Self.launchCodingProcess(process)
+        defer { Self.clearCodingProcess(process) }
         // Drain stderr concurrently so a chatty agent cannot deadlock on a
         // full pipe buffer while stdout is being read.
         let errDone = DispatchSemaphore(value: 0)
         let errBox = OmiMyAgentErrorBox()
         DispatchQueue.global(qos: .utility).async {
-          errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
+          errBox.data = Self.readProgress(errPipe, id: progressID, openCode: false)
           errDone.signal()
         }
         let rawOut = outPipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        Self.trackCodingProcess(nil)
         let hasError = errDone.wait(timeout: .now() + 5) == .success
         let text = String(data: rawOut, encoding: .utf8) ?? ""
         let detail = hasError ? (String(data: errBox.data, encoding: .utf8) ?? "") : ""
         guard process.terminationStatus == 0 else {
-          let message = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+          let agentError = detail.components(separatedBy: "\n").last { $0.hasPrefix("Omi: ") }
+          let message = agentError.map { String($0.dropFirst("Omi: ".count)) }
+            ?? detail.components(separatedBy: "\n").filter { !$0.hasPrefix("OmiStep ") }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
           reject("myagent_failed", message.isEmpty ? "Omi's terminal agent exited with status \(process.terminationStatus). Run `./agent/myagent doctor` in Terminal to check your model server." : message, nil)
           return
         }
@@ -944,7 +1055,6 @@ class OmiSecureStore: NSObject {
         if answer.isEmpty { reject("myagent_empty", "Omi's terminal agent returned no answer. Run `./agent/myagent doctor` in Terminal to check your model server.", nil) }
         else { resolve(answer) }
       } catch {
-        Self.trackCodingProcess(nil)
         reject("myagent_launch", error.localizedDescription, error)
       }
     }
@@ -958,13 +1068,13 @@ class OmiSecureStore: NSObject {
     return Bundle.main.url(forResource: "myagent", withExtension: "py")?.path
   }
 
-  @objc(runOpenCode:directory:model:agent:resolver:rejecter:)
-  func runOpenCode(_ prompt: String, directory: String, model: String, agent: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-    runOpenCodeWithFiles(prompt, directory: directory, model: model, agent: agent, files: [], resolver: resolve, rejecter: reject)
+  @objc(runOpenCode:directory:model:agent:progressID:resolver:rejecter:)
+  func runOpenCode(_ prompt: String, directory: String, model: String, agent: String, progressID: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    runOpenCodeWithFiles(prompt, directory: directory, model: model, agent: agent, files: [], progressID: progressID, resolver: resolve, rejecter: reject)
   }
 
-  @objc(runOpenCodeWithFiles:directory:model:agent:files:resolver:rejecter:)
-  func runOpenCodeWithFiles(_ prompt: String, directory: String, model: String, agent: String, files: [String], resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+  @objc(runOpenCodeWithFiles:directory:model:agent:files:progressID:resolver:rejecter:)
+  func runOpenCodeWithFiles(_ prompt: String, directory: String, model: String, agent: String, files: [String], progressID: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.global(qos: .userInitiated).async {
       let candidates = ["/opt/homebrew/bin/opencode", "/usr/local/bin/opencode", "\(NSHomeDirectory())/.opencode/bin/opencode"]
       guard let binary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
@@ -996,11 +1106,10 @@ class OmiSecureStore: NSObject {
       process.standardOutput = output
       process.standardError = output
       do {
-        Self.trackCodingProcess(process)
-        try process.run()
-        let raw = output.fileHandleForReading.readDataToEndOfFile()
+        try Self.launchCodingProcess(process)
+        defer { Self.clearCodingProcess(process) }
+        let raw = Self.readProgress(output, id: progressID, openCode: true)
         process.waitUntilExit()
-        Self.trackCodingProcess(nil)
         let text = String(data: raw, encoding: .utf8) ?? ""
         var answer = ""
         var failure: String?
@@ -1026,8 +1135,115 @@ class OmiSecureStore: NSObject {
         if answer.isEmpty { reject("opencode_empty", "OpenCode returned no answer.", nil) }
         else { resolve(answer) }
       } catch {
-        Self.trackCodingProcess(nil)
         reject("opencode_launch", error.localizedDescription, error)
+      }
+    }
+  }
+
+  @objc(startAndroidQRPairing:rejecter:)
+  func startAndroidQRPairing(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    let suffix = String((0..<10).map { _ in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".randomElement()! })
+    let password = String((0..<10).map { _ in String(Int.random(in: 0...9)) }.joined())
+    let service = "studio-\(suffix)"
+    let payload = "WIFI:T:ADB;S:\(service);P:\(password);;"
+    guard let qr = Self.pairingQR(payload) else {
+      reject("mirror_qr", "Could not create the Android pairing QR. Try again.", nil)
+      return
+    }
+    Self.androidQRPairing = (service, password, Date())
+    resolve(["qr": qr, "expiresIn": 90])
+  }
+
+  @objc(pairAndroidQRAndMirror:rejecter:)
+  func pairAndroidQRAndMirror(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard let pairing = Self.androidQRPairing, Date().timeIntervalSince(pairing.createdAt) < 90 else {
+      reject("mirror_qr_expired", "The QR expired. Show a fresh QR and scan it again.", nil)
+      return
+    }
+    Self.androidQRPairing = nil
+    Self.mirrorQueue.async {
+      let locations = ["/opt/homebrew/bin", "/usr/local/bin"]
+      func executable(_ name: String) -> String? {
+        locations.map { $0 + "/" + name }.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+      }
+      guard let adb = executable("adb"), let scrcpy = executable("scrcpy") else {
+        reject("mirror_tools", "Install Android Platform Tools and scrcpy first: brew install --cask android-platform-tools && brew install scrcpy.", nil)
+        return
+      }
+      func run(_ arguments: [String], timeout: TimeInterval = 8) -> (Int32, String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: adb)
+        process.arguments = arguments
+        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { _, value in value }
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        do {
+          try process.run()
+          let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
+          DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timer)
+          let data = output.fileHandleForReading.readDataToEndOfFile()
+          process.waitUntilExit()
+          timer.cancel()
+          return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        } catch { return (-1, error.localizedDescription) }
+      }
+      func address(in output: String, serviceType: String, serviceName: String? = nil, host: String? = nil) -> String? {
+        for line in output.split(whereSeparator: \.isNewline).map(String.init) {
+          guard line.contains(serviceType), serviceName.map(line.contains) ?? true else { continue }
+          let endpoint = line.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
+          let pieces = endpoint.split(separator: ":", omittingEmptySubsequences: false)
+          guard pieces.count == 2, let port = UInt16(pieces[1]), port > 0,
+                pieces[0].split(separator: ".").count == 4,
+                host.map({ endpoint.hasPrefix($0 + ":") }) ?? true else { continue }
+          return endpoint
+        }
+        return nil
+      }
+
+      var pairingAddress: String?
+      for _ in 0..<30 {
+        let (_, services) = run(["mdns", "services"])
+        pairingAddress = address(in: services, serviceType: "_adb-tls-pairing._tcp", serviceName: pairing.service)
+        if pairingAddress != nil { break }
+        Thread.sleep(forTimeInterval: 1)
+      }
+      guard let pairingAddress else {
+        reject("mirror_qr_scan", "No phone was detected. Keep Wireless debugging on, connect the phone and Mac to the same Wi‑Fi, then scan the QR again.", nil)
+        return
+      }
+      let (pairStatus, pairOutput) = run(["pair", pairingAddress, pairing.password], timeout: 15)
+      guard pairStatus == 0, pairOutput.lowercased().contains("successfully paired") else {
+        reject("mirror_qr_pair", "Android QR pairing failed: \(String(pairOutput.trimmingCharacters(in: .whitespacesAndNewlines).prefix(280))). Show a fresh QR and scan it again.", nil)
+        return
+      }
+
+      let phoneHost = String(pairingAddress.split(separator: ":").first ?? "")
+      var connectAddress: String?
+      for _ in 0..<15 {
+        let (_, services) = run(["mdns", "services"])
+        connectAddress = address(in: services, serviceType: "_adb-tls-connect._tcp", host: phoneHost)
+        if connectAddress != nil { break }
+        Thread.sleep(forTimeInterval: 1)
+      }
+      guard let connectAddress else {
+        reject("mirror_qr_connected", "Phone paired successfully, but its screen connection was not found yet. Keep both devices on the same Wi‑Fi, then use the main Wireless debugging IP:port and tap Open Android screen.", nil)
+        return
+      }
+      let (connectStatus, connectOutput) = run(["connect", connectAddress])
+      guard connectStatus == 0, connectOutput.lowercased().contains("connected to") else {
+        reject("mirror_qr_connect", "Phone paired, but its screen connection failed: \(String(connectOutput.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))).", nil)
+        return
+      }
+      let mirror = Process()
+      mirror.executableURL = URL(fileURLWithPath: scrcpy)
+      mirror.arguments = ["--serial", connectAddress, "--window-title", "Omi · Android", "--max-size", "1280", "--no-audio"]
+      mirror.environment = ProcessInfo.processInfo.environment.merging(["ADB": adb]) { _, value in value }
+      do {
+        try mirror.run()
+        resolve("Android paired over QR and its screen is open.")
+      } catch {
+        reject("mirror_qr_launch", "Android paired, but Omi could not open its screen: \(error.localizedDescription)", error)
       }
     }
   }
@@ -1150,6 +1366,16 @@ struct OmiAttachment: Identifiable, Equatable {
         throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "Could not read \(item.name) as an image."])
       }
       result["image"] = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+      let request = VNRecognizeTextRequest()
+      request.recognitionLevel = .accurate
+      request.usesLanguageCorrection = true
+      if (try? VNImageRequestHandler(url: url).perform([request])) != nil {
+        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        let recognized = String(lines.joined(separator: "\n").prefix(10_000))
+        if !recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          result["text"] = "Text recognized in image (on this Mac):\n" + recognized
+        }
+      }
     } else if url.pathExtension.lowercased() == "pdf" {
       guard let pdf = PDFDocument(url: url), !pdf.isLocked else {
         throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "Could not read \(item.name) as an unlocked PDF."])

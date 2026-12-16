@@ -166,7 +166,9 @@ test('Mini requests use inline approval, keep the main draft, and save the reply
       DeviceEventEmitter.emit('OmiMiniCommand', { action: 'allow', approvalId: approval.id });
     });
 
-    expect(askProvider).toHaveBeenCalledWith(provider, expect.any(Array), '/tmp/my-project', 'Plan');
+    expect(askProvider).toHaveBeenCalledWith(
+      provider, expect.any(Array), '/tmp/my-project', 'Plan', [], expect.any(AbortSignal),
+    );
     expect(updateMiniState.mock.lastCall?.[0].reply).toMatchObject({ id: 'sample-mini-request', text: 'Mini reply' });
     expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Explain this code'].at(-1)).toMatchObject({ role: 'assistant', text: 'Mini reply' });
     expect(app.root.findAll(node => node.props.accessibilityLabel === 'Message Omi' && node.props.value === 'Unsent main draft').length).toBeGreaterThan(0);
