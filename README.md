@@ -92,9 +92,9 @@ Open **Studio** from the sidebar for three free demos and Live Desk:
 - **Tiny Worlds** writes a short story locally with a configured Ollama or llama.cpp model. If no local model is configured or reachable, it uses offline story templates. Decorative scene art is included; AI image generation is not part of this free demo.
 - **Data Detective** reads a selected CSV on this Mac, computes basic summaries and charts locally, and can save a Markdown findings report into the selected workspace. It does not use a hosted agent or Python sandbox.
 - **Front Desk** demonstrates a sample business calendar. Appointment requests require confirmation and are saved in Omi’s local preferences; no real calendar or booking service is connected.
-- **Live Desk** opens a task in Omi chat so you can use the computer actions already supported by Omi. This is not continuous screen streaming or always-on voice. For a separate open-source desktop agent with a closer Skydive-style workflow, see [Freefall](https://github.com/walidboulanouar/freefall); it is not bundled with Omi and requires its own install and permissions.
+- **Live Desk** runs the MIT-licensed OpenSky computer-use engine inside Omi. It uses a local vision model endpoint only, displays progress, asks before every mouse/keyboard action, and has a Stop control. It does not start the microphone or always-on listener. First use creates an isolated Python environment and downloads dependencies; see [`vendor/opensky/`](vendor/opensky/INTEGRATION.md). The separate OpenSky desktop app is not required.
 
-The demos make no hosted model or image-generation requests. Local models use your Mac’s compute and may need a separate model download.
+The Tiny Worlds, Data Detective, and Front Desk demos make no hosted model or image-generation requests. Live Desk sends its task through normal Omi chat and follows the selected model. Local models use your Mac’s compute and may need a separate model download.
 
 ## Downloads and platform status
 
@@ -199,7 +199,7 @@ Local inference avoids a provider API fee, but it still uses your computer’s m
 
 ### Hosted model provider
 
-1. Open **Settings → Models → Add a model provider**.
+1. Open **Settings → API Keys → Add an API key** (or **Settings → Models → Add a model provider**).
 2. Choose a provider and enter your own API key.
 3. Select or enter the provider’s model ID.
 4. Save and use the connection test.

@@ -180,6 +180,14 @@ function App() {
   }, []);
   const messages = selectedTask && Object.hasOwn(conversations, selectedTask) ? conversations[selectedTask] : EMPTY_MESSAGES;
   const [menu, setMenu] = useState<ComposerMenu>(null);
+  const [desktopControlEnabled, setDesktopControlEnabled] = useState(false);
+  const [desktopRuntimeReady, setDesktopRuntimeReady] = useState(false);
+  const [desktopRuntimeBusy, setDesktopRuntimeBusy] = useState(false);
+  const desktopHandlers = useRef<{
+    finish: (text: string, error?: boolean, cancelled?: boolean) => void;
+    progress: (text: string) => void;
+    confirm: (text: string) => Promise<boolean>;
+  } | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [pickingAttachments, setPickingAttachments] = useState(false);
   const attachmentPicker = useRef(false);
@@ -211,6 +219,10 @@ function App() {
     return labels.map((name, i) => labels.indexOf(name) === i ? name : name + ' (' + (i + 1) + ')');
   }, [providers]);
   const model = modelOptions[providers.findIndex(item => item.id === defaultProviderId)] ?? 'Omi Auto';
+  const desktopProvider = providers.find(item => item.id === defaultProviderId
+    && isFreeLocalProvider(item)
+    && /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(item.baseUrl)
+    && /(?:vision|qwen3\.5|qwen2\.5-vl|gemma3|llava|minicpm-v)/i.test(item.model));
   const displayActivity = useMemo(() => activityFormatter(providers), [providers]);
   const [collaborativeMode, setCollaborativeMode] = useState(false);
   const [automations, setAutomations] = useState<Automation[]>([]);
@@ -258,8 +270,8 @@ function App() {
   useEffect(() => {
     const store = NativeModules.OmiSecureStore;
     store?.getLaunchAtLogin?.().then((enabled: boolean) => setLaunchAtLogin(Boolean(enabled))).catch(() => {});
-    if (store?.getPreference) Promise.all(['defaultMode', 'compactSidebar', 'rememberPreferences', 'customInstructions', 'notifications', 'osNotifications', 'computerAccessMode', 'collaborativeMode', 'preferredBrowser', 'themeMode'].map(key => store.getPreference(key))).then(values => {
-      const [savedMode, compact, memory, instructions, notify, osNotify, computerAccess, collaboration, browser, theme] = values;
+    if (store?.getPreference) Promise.all(['defaultMode', 'compactSidebar', 'rememberPreferences', 'customInstructions', 'notifications', 'osNotifications', 'computerAccessMode', 'collaborativeMode', 'preferredBrowser', 'themeMode', 'desktopControlEnabled'].map(key => store.getPreference(key))).then(values => {
+      const [savedMode, compact, memory, instructions, notify, osNotify, computerAccess, collaboration, browser, theme, desktopControl] = values;
       if (savedMode) setDefaultMode(savedMode);
       if (compact) setCompactSidebar(compact === 'true');
       if (memory) setRememberPreferences(memory === 'true');
@@ -270,7 +282,9 @@ function App() {
       if (collaboration) setCollaborativeMode(collaboration === 'true');
       if (browser === 'Google Chrome' || browser === 'Safari') setPreferredBrowser(browser);
       if (theme === 'system' || theme === 'light' || theme === 'dark' || theme === 'night') setThemeMode(theme);
+      if (desktopControl) setDesktopControlEnabled(desktopControl === 'true');
     }).catch(() => {});
+    store?.openSkyRuntimeStatus?.().then((ready: boolean) => setDesktopRuntimeReady(Boolean(ready))).catch(() => {});
     Promise.all([loadProviders(), getDefaultProvider()]).then(([saved, defaultId]) => {
       setProviders(saved);
       const chosen = (defaultId && saved.find(provider => provider.id === defaultId)) || saved[0];
@@ -468,6 +482,11 @@ function App() {
     if (cancel && active) {
       active.controller.abort();
       void NativeModules.OmiSecureStore?.cancelCodingTask?.();
+      if (desktopHandlers.current) {
+        desktopHandlers.current = null;
+        void NativeModules.OmiSecureStore?.stopOpenSkyTask?.();
+        setDesktopRuntimeBusy(false);
+      }
     }
     pendingReply.current = null;
     setRespondingTask(null);
@@ -532,6 +551,30 @@ function App() {
     setSteps(active.steps);
     setStatus(event?.command ? 'Omi · Terminal' : label);
   };
+
+  useEffect(() => {
+    const emitter = NativeModules.OmiShortcuts ? new NativeEventEmitter(NativeModules.OmiShortcuts) : null;
+    const subscription = emitter?.addListener('OmiOpenSkyEvent', (event: {type?: string; text?: string; answer?: string}) => {
+      const handlers = desktopHandlers.current;
+      if (!handlers) return;
+      if (event.type === 'confirm') {
+        void handlers.confirm(event.text || 'Approve this desktop action?').then(allowed =>
+          NativeModules.OmiSecureStore?.respondOpenSkyConfirmation?.(allowed),
+        );
+      } else if ((event.type === 'status' || event.type === 'tool' || event.type === 'say') && event.text) {
+        handlers.progress(event.text);
+      } else if (event.type === 'finished') {
+        desktopHandlers.current = null;
+        setDesktopRuntimeBusy(false);
+        handlers.finish(event.answer || 'Task finished.');
+      } else if (event.type === 'error') {
+        desktopHandlers.current = null;
+        setDesktopRuntimeBusy(false);
+        handlers.finish(event.text || 'Omi could not complete the desktop task.', true);
+      }
+    });
+    return () => subscription?.remove();
+  }, []);
 
   const sendMessage = async (fromMini?: { id: string; text: string; mode: string; attachments: Attachment[] }) => {
     const files = (fromMini ? fromMini.attachments : attachments).slice(0, 6);
@@ -605,6 +648,39 @@ function App() {
         const enabled = speed[1]?.toLowerCase() !== 'off';
         setFastMode(enabled);
         finish(enabled ? 'Fast mode is on for this session. Send your question or task. Use /fast off for standard replies.' : 'Standard replies are on for this session.');
+        return;
+      }
+      if (desktopControlEnabled && !fromMini && !files.length && selectedMode !== 'Plan') {
+        if (!desktopRuntimeReady) {
+          finish('Open Settings → Computer use and set up desktop control first.', true);
+          return;
+        }
+        if (!desktopProvider) {
+          finish('Choose a local vision model in Settings → Models first. Desktop control only sends screen images to a local model.', true);
+          return;
+        }
+        if (!await requestConfirmation('Allow Omi to use the desktop?', 'For this request, Omi will view the screen and may control the mouse or keyboard. Screen images and task text stay on this Mac. Sensitive actions ask again before running.', 'Allow', false)) {
+          finish('Desktop task cancelled.', false, true);
+          return;
+        }
+        if (pendingReply.current !== request) return;
+        const store = NativeModules.OmiSecureStore;
+        if (!store?.startOpenSkyTask) throw new Error('Desktop control needs the updated Omi macOS app. Rebuild Omi, then try again.');
+        setDesktopRuntimeBusy(true);
+        setWorkingLabel('Omi is looking at the screen…');
+        setMascotPhase('working');
+        desktopHandlers.current = {
+          finish,
+          progress: text => setWorkingLabel(text),
+          confirm: text => requestConfirmation('Approve this desktop action?', text, 'Allow'),
+        };
+        try {
+          await store.startOpenSkyTask(value, desktopProvider.baseUrl, desktopProvider.model);
+        } catch (error) {
+          desktopHandlers.current = null;
+          setDesktopRuntimeBusy(false);
+          throw error;
+        }
         return;
       }
       const appAction = files.length ? null : parseAppAction(value);
@@ -1096,6 +1172,29 @@ function App() {
     }
   };
 
+  const setDesktopControl = (enabled: boolean) => {
+    setDesktopControlEnabled(enabled);
+    savePreference('desktopControlEnabled', String(enabled));
+    if (enabled && !desktopRuntimeReady) {
+      setSettingsTab('Computer use');
+      nav('settings');
+    }
+  };
+
+  const setupDesktopControl = async () => {
+    const setup = NativeModules.OmiSecureStore?.setupOpenSkyRuntime;
+    if (!setup || desktopRuntimeBusy) return;
+    setDesktopRuntimeBusy(true);
+    try {
+      await setup();
+      setDesktopRuntimeReady(true);
+    } catch (error) {
+      Alert.alert('Desktop control setup failed', error instanceof Error ? error.message : 'Could not prepare desktop control.');
+    } finally {
+      setDesktopRuntimeBusy(false);
+    }
+  };
+
   const openTask = (task: string) => {
     closeSearch();
     setSelectedTask(task);
@@ -1335,6 +1434,18 @@ function App() {
             preferredBrowser={preferredBrowser}
             onPreferredBrowser={value => { setPreferredBrowser(value); savePreference('preferredBrowser', value); }}
             onComputerAccessMode={setAccess}
+            desktopControlEnabled={desktopControlEnabled}
+            desktopRuntimeReady={desktopRuntimeReady}
+            desktopRuntimeBusy={desktopRuntimeBusy}
+            onDesktopControlEnabled={setDesktopControl}
+            onSetupDesktopControl={() => { void setupDesktopControl(); }}
+            studioWorkspace={activeWorkspace}
+            onChooseStudioWorkspace={() => { void pickWorkspace(); }}
+            onDesktopConfirm={description => requestConfirmation('Allow Omi to use the desktop?', description, 'Allow')}
+            onOpenStudioChat={prompt => {
+              setScreen('home'); setPanel('Chat'); setSelectedTask(null); setAttachments([]); setDraft(prompt);
+              requestAnimationFrame(() => inputRef.current?.focus());
+            }}
             collaborativeMode={collaborativeMode}
             onCollaborativeMode={value => { setCollaborativeMode(value); savePreference('collaborativeMode', String(value)); }}
             onOpenComputerTarget={openComputerTarget}
@@ -1387,16 +1498,6 @@ function App() {
             onRunNow={runAutomationNow}
             onAddWorkspace={() => { setSettingsTab('Environments'); nav('settings'); }}
             onAddProvider={() => { setSettingsTab('Models'); nav('settings'); }}
-          />
-        ) : screen === 'studio' ? (
-          <StudioScreen
-            workspace={activeWorkspace}
-            providers={providers}
-            onChooseWorkspace={() => { void pickWorkspace(); }}
-            onOpenChat={prompt => {
-              setScreen('home'); setPanel('Chat'); setSelectedTask(null); setAttachments([]); setDraft(prompt);
-              requestAnimationFrame(() => inputRef.current?.focus());
-            }}
           />
         ) : (
           <View style={[styles.content, {paddingHorizontal: chatInset}]}>
@@ -1478,6 +1579,8 @@ function App() {
                   inputRef={inputRef} width={mainWidth} height={windowHeight} starterPage={starterPage}
                   accessMode={computerAccessMode}
                   onAccessMode={setAccess}
+                  desktopControlEnabled={desktopControlEnabled}
+                  onToggleDesktopControl={() => setDesktopControl(!desktopControlEnabled)}
                   sendDisabled={isResponding || !historyReady}
                   stopAvailable={isResponding}
                   draft={draft}
@@ -1724,7 +1827,7 @@ function WorkLog({steps, started, seconds = 0, preview}: {steps: WorkStep[]; sta
   </View>;
 }
 
-function Composer({ inputRef, width, height, starterPage, draft, setDraft, model, mode, setMode, menu, setMenu, listening, setListening, dictationError = '', onSend, onStop, stopAvailable, modelOptions, onSelectModel, sendDisabled, accessMode, onAccessMode, attachments, pickingAttachments, onAttach, onPasteAttachments, onRemoveAttachment, onChooseWorkspace, onStartWork, onOpenTool }: {
+function Composer({ inputRef, width, height, starterPage, draft, setDraft, model, mode, setMode, menu, setMenu, listening, setListening, dictationError = '', onSend, onStop, stopAvailable, modelOptions, onSelectModel, sendDisabled, accessMode, onAccessMode, desktopControlEnabled, onToggleDesktopControl, attachments, pickingAttachments, onAttach, onPasteAttachments, onRemoveAttachment, onChooseWorkspace, onStartWork, onOpenTool }: {
   inputRef: React.RefObject<TextInput | null>;
   width: number;
   height: number;
@@ -1745,6 +1848,8 @@ function Composer({ inputRef, width, height, starterPage, draft, setDraft, model
   sendDisabled: boolean;
   accessMode: ComputerAccessMode;
   onAccessMode: (value: ComputerAccessMode) => void;
+  desktopControlEnabled: boolean;
+  onToggleDesktopControl: () => void;
   modelOptions: string[];
   onSelectModel: (value: string) => void;
   attachments: Attachment[];
@@ -1871,6 +1976,12 @@ function Composer({ inputRef, width, height, starterPage, draft, setDraft, model
               <OmiIcon name="shield" size={16} color={accessMode === 'full-access' ? p.accent : p.muted}/>
               {(!dense || accessMode === 'full-access') && <Text style={[styles.chipText, accessMode === 'full-access' && styles.fullAccessText]}>{access.label}</Text>}
               <OmiIcon name="chevronDown" size={12} color={p.muted}/>
+            </SurfaceButton>
+            <SurfaceButton accessibilityLabel={`Desktop control ${desktopControlEnabled ? 'on' : 'off'}`} tooltip="Allow Omi to use the screen, mouse, and keyboard for tasks you send" accessibilityState={{checked: desktopControlEnabled}}
+              style={[styles.composerChip, {backgroundColor: desktopControlEnabled ? p.warm : p.elevated}]}
+              onPress={onToggleDesktopControl}>
+              <OmiIcon name="monitor" size={15} color={desktopControlEnabled ? p.accent : p.muted}/>
+              <Text style={[styles.chipText, desktopControlEnabled && {color: p.accent}]}>{desktopControlEnabled ? 'Desktop On' : 'Desktop Off'}</Text>
             </SurfaceButton>
           </View>
           <View style={styles.composerRight}>
@@ -2225,7 +2336,7 @@ function ImagesScreen({ provider, onConfigure, onApprove }: { provider?: Provide
   return <ScrollView style={styles.imagePage} contentContainerStyle={styles.libraryPage}><Text style={styles.pageTitle}>Images</Text><Text style={styles.pageSubtitle}>Create an image from a description.</Text><View style={styles.imageComposer}><TextInput value={prompt} onChangeText={setPrompt} multiline placeholder="Describe the image you want to create" placeholderTextColor={COLORS.muted} style={styles.imagePrompt} /><Pressable style={styles.primaryButton} disabled={busy} onPress={() => { void create(); }}><Text style={styles.primaryButtonText}>{busy ? 'Creating…' : 'Create image'}</Text></Pressable></View>{status ? <Text style={styles.providerNotice}>{status}</Text> : null}{image ? <Image source={{ uri: image }} style={styles.generatedImage} resizeMode="contain" /> : <View style={styles.imageEmpty}><View style={{marginBottom: 12}}><OmiIcon name="image" size={28} color={COLORS.accent}/></View><Text style={styles.cardTitle}>Generated images will appear here</Text><Text style={styles.cardBody}>Image generation is billed by the connected provider and may require separate API access.</Text><Pressable style={styles.secondaryButton} onPress={onConfigure}><Text style={styles.secondaryButtonText}>Configure images</Text></Pressable></View>}</ScrollView>;
 }
 
-function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot, miniSize, setMiniSize, selected, onSelect, compact, themeMode, onThemeMode, notifications, setNotifications, launchAtLogin, setLaunchAtLogin, osNotifications, setOsNotifications, listening, onToggleDictation, defaultMode, setDefaultMode, compactSidebar, setCompactSidebar, rememberPreferences, setRememberPreferences, customInstructions, setCustomInstructions, onPreference, onClearHistory, activeWorkspace, onPickWorkspace, workspaces, onChooseWorkspace, onRunReview, providers, defaultProviderId, onDefaultProvider, onSaveProvider, onRemoveProvider, history, archivedTasks, onRestoreArchived, onDeleteChat, canEditHistory, onImportHistory, computerAccessMode, onComputerAccessMode, preferredBrowser, onPreferredBrowser, collaborativeMode, onCollaborativeMode, onOpenComputerTarget, onApproveProviderAction }: {
+function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot, miniSize, setMiniSize, selected, onSelect, compact, themeMode, onThemeMode, notifications, setNotifications, launchAtLogin, setLaunchAtLogin, osNotifications, setOsNotifications, listening, onToggleDictation, defaultMode, setDefaultMode, compactSidebar, setCompactSidebar, rememberPreferences, setRememberPreferences, customInstructions, setCustomInstructions, onPreference, onClearHistory, activeWorkspace, onPickWorkspace, workspaces, onChooseWorkspace, onRunReview, providers, defaultProviderId, onDefaultProvider, onSaveProvider, onRemoveProvider, history, archivedTasks, onRestoreArchived, onDeleteChat, canEditHistory, onImportHistory, computerAccessMode, onComputerAccessMode, preferredBrowser, onPreferredBrowser, collaborativeMode, onCollaborativeMode, onOpenComputerTarget, onApproveProviderAction, desktopControlEnabled, desktopRuntimeReady, desktopRuntimeBusy, onDesktopControlEnabled, onSetupDesktopControl, studioWorkspace, onChooseStudioWorkspace, onDesktopConfirm, onOpenStudioChat }: {
   miniVisible: boolean; setMiniVisible: (value: boolean) => void;
   miniMascot: Mascot; setMiniMascot: (value: Mascot) => void;
   miniSize: number; setMiniSize: (size: number) => void;
@@ -2251,6 +2362,15 @@ function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot
   onRemoveProvider: (id: string) => Promise<void>;
   computerAccessMode: ComputerAccessMode;
   onComputerAccessMode: (value: ComputerAccessMode) => void;
+  desktopControlEnabled: boolean;
+  desktopRuntimeReady: boolean;
+  desktopRuntimeBusy: boolean;
+  onDesktopControlEnabled: (value: boolean) => void;
+  onSetupDesktopControl: () => void;
+  studioWorkspace: string;
+  onChooseStudioWorkspace: () => void;
+  onDesktopConfirm: (description: string) => Promise<boolean>;
+  onOpenStudioChat: (prompt: string) => void;
   preferredBrowser: BrowserPreference;
   onPreferredBrowser: (value: BrowserPreference) => void;
   collaborativeMode: boolean;
@@ -2264,8 +2384,8 @@ function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot
   onImportHistory: (value: { tasks: string[]; conversations: Record<string, Message[]> }) => void;
 }) {
   const groups: [string, string[]][] = [
-    ['Workspace', ['General', 'Appearance', 'Mini & Avatar', 'Keyboard shortcuts']],
-    ['AI & integrations', ['Models', 'Plugins', 'Computer use', 'Browser', 'Voice']],
+    ['Workspace', ['General', 'Appearance', 'Mini & Avatar', 'Omi Studio', 'Keyboard shortcuts']],
+    ['AI & integrations', ['Models', 'API Keys', 'Plugins', 'Computer use', 'Browser', 'Voice']],
     ['Projects', ['Environments', 'Code Review']],
     ['Data & privacy', ['Notifications', 'Import', 'Privacy & Security', 'Archived chats']],
     ['About', ['Profile', 'Usage & billing', 'Help']],
@@ -2433,7 +2553,13 @@ function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot
         </View>) : <Text style={styles.settingsEmptySearch}>No settings match “{settingsSearch}”.</Text>}
       </ScrollView>
     </View>}
-    <ScrollView ref={settingsScrollRef} style={styles.settingsScroll} contentContainerStyle={[styles.settingsContent, compact && styles.settingsContentCompact]} keyboardShouldPersistTaps="handled">
+    {selected === 'Omi Studio' ? <StudioScreen
+      workspace={studioWorkspace}
+      providers={providers}
+      onChooseWorkspace={onChooseStudioWorkspace}
+      onOpenSkyConfirm={onDesktopConfirm}
+      onOpenChat={onOpenStudioChat}
+    /> : <ScrollView ref={settingsScrollRef} style={styles.settingsScroll} contentContainerStyle={[styles.settingsContent, compact && styles.settingsContentCompact]} keyboardShouldPersistTaps="handled">
       <Text style={styles.settingsTitle}>{selected}</Text>
       {selected === 'Models' && providerMessage.startsWith('✓') && <Text accessibilityLiveRegion="polite" style={styles.providerNotice}>{providerMessage}</Text>}
       {selected === 'General' && <>
@@ -2546,9 +2672,15 @@ function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot
         <SettingRow title="Model providers" detail="Manage local and cloud connections." value={`${providers.length} connected`} onPress={() => onSelect('Models')} />
         <Text style={styles.providerFormHint}>External plugin marketplace and general-purpose tool plugins are not connected yet. API provider credentials are stored in macOS Keychain.</Text>
       </>}
-      {selected === 'Passwords' && <>
-        <View style={styles.infoBanner}><Text style={styles.infoBannerText}>API keys are stored in macOS Keychain and are never shown again after saving. Manage or remove a provider from Models.</Text></View>
-        {providers.length ? providers.map(provider => <SettingRow key={provider.id} title={provider.label} detail={`Credential is protected by macOS Keychain.`} value="Manage" onPress={() => onSelect('Models')} />) : <Text style={styles.modelsEmpty}>No provider credentials saved.</Text>}
+      {selected === 'API Keys' && <>
+        <View style={styles.infoBanner}><Text style={styles.infoBannerText}>Add keys for cloud models here. Omi saves them in macOS Keychain and never displays the saved value again. Cloud providers may charge you; choose Ollama or llama.cpp in Models to keep requests local and free.</Text></View>
+        {providers.filter(provider => PROVIDERS.find(item => item.kind === provider.kind)?.keyRequired).length
+          ? providers.filter(provider => PROVIDERS.find(item => item.kind === provider.kind)?.keyRequired).map(provider => <SettingRow key={provider.id} title={provider.label} detail={`${provider.kind} · key protected by macOS Keychain`} value="Manage in Models" onPress={() => onSelect('Models')} />)
+          : <Text style={styles.modelsEmpty}>No cloud API keys connected. You can continue with free local models.</Text>}
+        <Pressable accessibilityRole="button" accessibilityLabel="Add an API key" style={styles.secondaryButton} onPress={() => { chooseKind('OpenAI'); setAddingProvider(true); onSelect('Models'); }}>
+          <Text style={styles.secondaryButtonText}>＋  Add an API key</Text>
+        </Pressable>
+        <SettingRow title="Free local models" detail="Use Ollama or llama.cpp without a hosted API key." value="Open Models" onPress={() => onSelect('Models')} />
       </>}
       {selected === 'Personalization' && <>
         <Text style={styles.settingTitle}>Custom instructions</Text><Text style={styles.settingDetail}>Saved on this Mac and included with your prompts.</Text>
@@ -2561,6 +2693,9 @@ function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot
         <SettingRow title="Integrations" detail="Model provider connections are managed as plugins." value={`${providers.length} connected`} onPress={() => onSelect('Plugins')} />
       </>}
       {(selected === 'Computer Use' || selected === 'Computer use') && <>
+        <View style={styles.infoBanner}><Text style={styles.infoBannerText}>Desktop control runs only when you turn it on in the chat bar and send Omi a desktop task. Omi uses your selected local vision model; screenshots stay on this Mac.</Text></View>
+        <SettingRow title="Desktop control runtime" detail="Prepare the local screen, mouse, and keyboard tools for Omi chat." value={desktopRuntimeBusy ? 'Setting up…' : desktopRuntimeReady ? 'Ready' : 'Set up'} onPress={desktopRuntimeReady || desktopRuntimeBusy ? undefined : onSetupDesktopControl} />
+        <SettingRow title="Allow desktop control in chat" detail="Turn this on from the chat bar when you want Omi to carry out desktop tasks." value={desktopControlEnabled ? 'On' : 'Off'} onPress={() => onDesktopControlEnabled(!desktopControlEnabled)} />
         <AccessChoices value={computerAccessMode} onChange={onComputerAccessMode} />
         <SettingRow title="Mac app controls" detail="Try ‘In Calculator, click “7”’ or ‘In TextEdit, type “Hello”’. Enable Omi in macOS Accessibility to let it activate app controls." value="Accessibility" />
         <View style={styles.infoBanner}><Text style={styles.infoBannerText}>Try “Open Downloads,” “Reveal file README.md in Finder,” “Search the web for Swift tutorials,” or “Open app TextEdit.” Choose a workspace and Code mode for file changes and project work.</Text></View>
@@ -2636,7 +2771,7 @@ function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot
         {selected === 'Account' && <SettingRow title="Omi account" detail="This preview stores conversations and settings on this Mac." value="Local only" />}
       </>}
         <Text style={styles.settingsFooter}>Omi Preview · macOS</Text>
-    </ScrollView>
+    </ScrollView>}
   </View>;
 }
 
@@ -3087,7 +3222,7 @@ function settingsIcon(tab: string): OmiIconName {
     'Keyboard shortcuts': 'keyboard', Models: 'layers', Plugins: 'link', 'Computer use': 'monitor',
     Browser: 'browser', Voice: 'mic', Environments: 'folder', 'Code Review': 'review',
     Notifications: 'bell', Import: 'download', 'Privacy & Security': 'lock',
-    'Archived chats': 'archive', Profile: 'profile', 'Usage & billing': 'usage', Help: 'help',
+    'Archived chats': 'archive', 'API Keys': 'lock', Profile: 'profile', 'Usage & billing': 'usage', Help: 'help',
   };
   return icons[tab] ?? 'settings';
 }

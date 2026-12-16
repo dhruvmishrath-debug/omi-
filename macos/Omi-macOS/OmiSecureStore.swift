@@ -23,6 +23,9 @@ class OmiSecureStore: NSObject {
   private static let mirrorQueue = DispatchQueue(label: "omi.androidMirror")
   private static let codingProcessLock = NSLock()
   private static var codingProcess: Process?
+  private static let openSkyLock = NSLock()
+  private static var openSkyProcess: Process?
+  private static var openSkyInput: FileHandle?
 
   private static func launchCodingProcess(_ process: Process) throws {
     codingProcessLock.lock()
@@ -42,6 +45,198 @@ class OmiSecureStore: NSObject {
     Self.codingProcessLock.lock()
     if let process = Self.codingProcess, process.isRunning { process.terminate() }
     Self.codingProcessLock.unlock()
+    resolve(true)
+  }
+
+  private static func openSkyEvent(_ object: [String: Any]) {
+    DispatchQueue.main.async {
+      NotificationCenter.default.post(name: Notification.Name("OmiOpenSkyEvent"), object: nil, userInfo: object)
+    }
+  }
+
+  private static func openSkyRuntimeDirectory() -> URL {
+    let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return base.appendingPathComponent("Omi/OpenSky", isDirectory: true)
+  }
+
+  private static func openSkyVenvURL(_ version: String) -> URL {
+    openSkyRuntimeDirectory().appendingPathComponent("venv-\(version)", isDirectory: true)
+  }
+
+  private static func openSkySourceDirectory() -> URL? {
+    if let resources = Bundle.main.resourceURL {
+      for name in ["src", "opensky-src"] {
+        let bundled = resources.appendingPathComponent(name, isDirectory: true)
+        if FileManager.default.fileExists(atPath: bundled.appendingPathComponent("opensky/__init__.py").path) { return bundled }
+      }
+    }
+    let candidates = [
+      URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("vendor/opensky/src"),
+      URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop/omi--main/vendor/opensky/src"),
+    ]
+    return candidates.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("opensky/__init__.py").path) }
+  }
+
+  @objc(setupOpenSkyRuntime:rejecter:)
+  func setupOpenSkyRuntime(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      guard let source = Self.openSkySourceDirectory() else {
+        reject("opensky_source_missing", "Omi could not find its desktop-control files. Rebuild Omi from the updated project.", nil)
+        return
+      }
+      let candidates: [(String, String)] = [
+        ("/usr/local/bin/python3.15", "3.15"), ("/opt/homebrew/bin/python3.15", "3.15"),
+        ("/opt/homebrew/bin/python3.13", "3.13"), ("/usr/local/bin/python3.13", "3.13"),
+        ("/opt/homebrew/bin/python3.12", "3.12"), ("/usr/local/bin/python3.12", "3.12"),
+        ("/opt/homebrew/bin/python3.11", "3.11"), ("/usr/local/bin/python3.11", "3.11"),
+      ]
+      guard let (python, version) = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.0) }) else {
+        reject("opensky_python_missing", "Omi desktop control needs Python 3.10 or later. Install Python, then choose Set up again.", nil)
+        return
+      }
+      let runtime = Self.openSkyRuntimeDirectory()
+      let venvURL = Self.openSkyVenvURL(version)
+      let venvPython = venvURL.appendingPathComponent("bin/python3").path
+      do {
+        try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
+        if !FileManager.default.isExecutableFile(atPath: venvPython) {
+          Self.openSkyEvent(["type": "status", "text": "Creating an isolated Python \(version) environment…"])
+          try Self.runSetupCommand(python, ["-m", "venv", venvURL.path])
+        }
+        Self.openSkyEvent(["type": "status", "text": "Installing local screen-control libraries…"])
+        try Self.runSetupCommand(venvPython, ["-m", "pip", "install", "--disable-pip-version-check", "openai>=1.40", "mss>=9.0", "Pillow>=10.0", "pyautogui>=0.9.54", "pyperclip>=1.8", "pynput>=1.7.6", "keyring>=24"])
+        try Data("ready".utf8).write(to: venvURL.appendingPathComponent(".omi-ready"), options: .atomic)
+        resolve(["ready": true, "runtime": venvURL.path, "source": source.path, "python": version])
+      } catch {
+        reject("opensky_setup_failed", error.localizedDescription, error)
+      }
+    }
+  }
+
+  private static func runSetupCommand(_ executable: String, _ arguments: [String]) throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    var environment = ProcessInfo.processInfo.environment
+    environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    process.environment = environment
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = output
+    try process.run()
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+      let detail = String(data: data, encoding: .utf8)?.suffix(1200) ?? ""
+      throw NSError(domain: "OmiOpenSky", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "Omi desktop-control setup failed: \(detail)"])
+    }
+  }
+
+  @objc(openSkyRuntimeStatus:rejecter:)
+  func openSkyRuntimeStatus(resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    let ready = ["3.15", "3.13", "3.12", "3.11"].contains { version in
+      let venv = Self.openSkyVenvURL(version)
+      return FileManager.default.isExecutableFile(atPath: venv.appendingPathComponent("bin/python3").path)
+        && FileManager.default.fileExists(atPath: venv.appendingPathComponent(".omi-ready").path)
+    } && Self.openSkySourceDirectory() != nil
+    resolve(ready)
+  }
+
+  @objc(startOpenSkyTask:baseUrl:model:resolver:rejecter:)
+  func startOpenSkyTask(_ prompt: String, baseUrl: String, model: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    let host = URLComponents(string: baseUrl)?.host?.lowercased() ?? ""
+    guard host == "127.0.0.1" || host == "localhost" || host == "::1" else {
+      reject("opensky_local_only", "Omi desktop control currently uses local models only, so screen data cannot be sent to a cloud provider.", nil)
+      return
+    }
+    let runner = Bundle.main.url(forResource: "omi_opensky_runner", withExtension: "py")
+      ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("agent/omi_opensky_runner.py")
+    guard FileManager.default.isReadableFile(atPath: runner.path),
+      let source = Self.openSkySourceDirectory() else {
+      reject("opensky_source_missing", "Omi desktop-control files are not bundled in this build. Rebuild Omi from the updated project.", nil)
+      return
+    }
+    let readyVenv = ["3.15", "3.13", "3.12", "3.11"].map { Self.openSkyVenvURL($0) }
+      .first(where: { FileManager.default.fileExists(atPath: $0.appendingPathComponent(".omi-ready").path) })
+    let python = readyVenv?.appendingPathComponent("bin/python3").path ?? ""
+    guard FileManager.default.isExecutableFile(atPath: python) else {
+      reject("opensky_not_ready", "Set up desktop control in Omi first.", nil)
+      return
+    }
+    Self.openSkyLock.lock()
+    if let current = Self.openSkyProcess, current.isRunning {
+      Self.openSkyLock.unlock()
+      reject("opensky_busy", "An Omi desktop task is already running.", nil)
+      return
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: python)
+    process.arguments = [runner.path]
+    var environment = ProcessInfo.processInfo.environment
+    environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    environment["PYTHONUNBUFFERED"] = "1"
+    environment["OMI_OPENSKY_SOURCE"] = source.path
+    process.environment = environment
+    process.currentDirectoryURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    let input = Pipe()
+    let output = Pipe()
+    process.standardInput = input
+    process.standardOutput = output
+    process.standardError = output
+    do {
+      try process.run()
+      Self.openSkyProcess = process
+      Self.openSkyInput = input.fileHandleForWriting
+      Self.openSkyLock.unlock()
+      let configuration = try JSONSerialization.data(withJSONObject: ["prompt": prompt, "base_url": baseUrl, "model": model])
+      try input.fileHandleForWriting.write(contentsOf: configuration + Data([0x0A]))
+      resolve(true)
+      DispatchQueue.global(qos: .userInitiated).async {
+        let handle = output.fileHandleForReading
+        var buffer = Data()
+        while true {
+          let chunk = handle.availableData
+          if chunk.isEmpty { break }
+          buffer.append(chunk)
+          while let newline = buffer.firstIndex(of: 0x0A) {
+            let line = buffer.prefix(upTo: newline)
+            buffer.removeSubrange(...newline)
+            guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+            Self.openSkyEvent(event)
+          }
+        }
+        if !buffer.isEmpty, let event = try? JSONSerialization.jsonObject(with: buffer) as? [String: Any] { Self.openSkyEvent(event) }
+        process.waitUntilExit()
+        Self.openSkyLock.lock()
+        if Self.openSkyProcess === process { Self.openSkyProcess = nil; Self.openSkyInput = nil }
+        Self.openSkyLock.unlock()
+      }
+    } catch {
+      Self.openSkyProcess = nil
+      Self.openSkyInput = nil
+      Self.openSkyLock.unlock()
+      reject("opensky_launch_failed", error.localizedDescription, error)
+    }
+  }
+
+  @objc(respondOpenSkyConfirmation:resolver:rejecter:)
+  func respondOpenSkyConfirmation(_ allowed: Bool, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    Self.openSkyLock.lock()
+    defer { Self.openSkyLock.unlock() }
+    do {
+      try Self.openSkyInput?.write(contentsOf: JSONSerialization.data(withJSONObject: ["allow": allowed]) + Data([0x0A]))
+      resolve(true)
+    } catch { reject("opensky_confirm_failed", error.localizedDescription, error) }
+  }
+
+  @objc(stopOpenSkyTask:rejecter:)
+  func stopOpenSkyTask(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    Self.openSkyLock.lock()
+    if let process = Self.openSkyProcess, process.isRunning { process.terminate() }
+    Self.openSkyProcess = nil
+    Self.openSkyInput = nil
+    Self.openSkyLock.unlock()
+    Self.openSkyEvent(["type": "status", "text": "Stopped by you"])
     resolve(true)
   }
 

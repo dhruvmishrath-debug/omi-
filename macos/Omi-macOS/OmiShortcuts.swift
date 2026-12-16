@@ -6,18 +6,22 @@ class OmiShortcuts: RCTEventEmitter {
   private var monitor: Any?
   private var globalFnMonitor: Any?
   private var miniObserver: NSObjectProtocol?
+  private var openSkyObserver: NSObjectProtocol?
   private var fnHeld = false
   private var fnRecording = false
   private var fnTarget = "mini"
   private var fnStart: DispatchWorkItem?
 
   override static func requiresMainQueueSetup() -> Bool { true }
-  override func supportedEvents() -> [String]? { ["OmiShortcut", "OmiMiniCommand"] }
+  override func supportedEvents() -> [String]? { ["OmiShortcut", "OmiMiniCommand", "OmiOpenSkyEvent"] }
 
   override func startObserving() {
     guard monitor == nil else { return }
     miniObserver = NotificationCenter.default.addObserver(forName: Notification.Name.omiMiniCommand, object: nil, queue: .main) { [weak self] event in
       self?.sendEvent(withName: "OmiMiniCommand", body: event.userInfo)
+    }
+    openSkyObserver = NotificationCenter.default.addObserver(forName: Notification.Name("OmiOpenSkyEvent"), object: nil, queue: .main) { [weak self] event in
+      self?.sendEvent(withName: "OmiOpenSkyEvent", body: event.userInfo)
     }
     globalFnMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
       DispatchQueue.main.async { self?.handleFunctionKey(event) }
@@ -48,6 +52,7 @@ class OmiShortcuts: RCTEventEmitter {
     if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
     if let globalFnMonitor { NSEvent.removeMonitor(globalFnMonitor); self.globalFnMonitor = nil }
     if let miniObserver { NotificationCenter.default.removeObserver(miniObserver); self.miniObserver = nil }
+    if let openSkyObserver { NotificationCenter.default.removeObserver(openSkyObserver); self.openSkyObserver = nil }
     DispatchQueue.main.async {
       self.endFunctionKeyHold()
       OmiMiniStore.shared.state = OmiMiniState()

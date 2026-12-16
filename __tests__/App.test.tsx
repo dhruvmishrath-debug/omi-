@@ -94,6 +94,21 @@ test('opens Models settings when a saved model has an unrecognized provider badg
   }
 });
 
+test('API Keys settings offers a secure add flow and opens the provider form', async () => {
+  const app = await mount();
+  try {
+    await press(app, 'Show sidebar');
+    await press(app, 'Settings');
+    await press(app, 'API Keys');
+    expect(JSON.stringify(app.toJSON())).toContain('No cloud API keys connected. You can continue with free local models.');
+    await press(app, 'Add an API key');
+    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Search model providers').length).toBeGreaterThan(0);
+    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Provider API key').length).toBeGreaterThan(0);
+  } finally {
+    await act(async () => app.unmount());
+  }
+});
+
 test('runs a translated local Mac action only after showing it for approval', async () => {
   const previous = NativeModules.OmiSecureStore;
   const openComputerTarget = jest.fn(async () => true);

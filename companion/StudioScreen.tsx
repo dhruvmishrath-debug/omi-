@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {NativeModules, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {NativeEventEmitter, NativeModules, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {SurfaceButton, usePalette} from './DesktopUI';
 import {askProvider, isFreeLocalProvider, type ProviderConfig, type ChatTurn} from '../models';
 
@@ -14,8 +14,9 @@ const starters = [
 ];
 const slots = ['10:00 AM', '11:30 AM', '1:00 PM', '2:30 PM', '4:00 PM'];
 
-export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenChat}: {
+export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenChat, onOpenSkyConfirm}: {
   workspace: string; providers: ProviderConfig[]; onChooseWorkspace: () => void; onOpenChat: (prompt: string) => void;
+  onOpenSkyConfirm: (description: string) => Promise<boolean>;
 }) {
   const p = usePalette();
   const [tool, setTool] = useState<Tool>('worlds');
@@ -35,6 +36,12 @@ export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenCha
   const [pending, setPending] = useState<Booking | null>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [livePrompt, setLivePrompt] = useState('');
+  const [openSkyReady, setOpenSkyReady] = useState(false);
+  const [openSkyBusy, setOpenSkyBusy] = useState(false);
+  const [openSkyStatus, setOpenSkyStatus] = useState('');
+  const [openSkyAnswer, setOpenSkyAnswer] = useState('');
+  const [openSkyError, setOpenSkyError] = useState('');
+  const [openSkySteps, setOpenSkySteps] = useState<string[]>([]);
 
   useEffect(() => {
     NativeModules.OmiSecureStore?.getPreference?.('studioBookings')
@@ -45,6 +52,36 @@ export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenCha
   const analytics = useMemo(() => summarize(parsed.rows), [parsed.rows]);
   const localProvider = providers.find(provider => isFreeLocalProvider(provider)
     && /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(provider.baseUrl));
+  const openSkyProvider = providers.find(provider => isFreeLocalProvider(provider)
+    && /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(provider.baseUrl)
+    && /(?:vision|qwen3\.5|qwen2\.5-vl|gemma3|llava|minicpm-v)/i.test(provider.model));
+
+  useEffect(() => {
+    const status = NativeModules.OmiSecureStore?.openSkyRuntimeStatus?.();
+    status?.then((ready: boolean) => setOpenSkyReady(Boolean(ready))).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const emitter = NativeModules.OmiShortcuts ? new NativeEventEmitter(NativeModules.OmiShortcuts) : null;
+    const subscription = emitter?.addListener('OmiOpenSkyEvent', (event: {type?: string; text?: string; answer?: string}) => {
+      if (event.type === 'confirm') {
+        setOpenSkyStatus('Waiting for your approval…');
+        void onOpenSkyConfirm(event.text ?? 'Allow this desktop action?').then(allowed =>
+          NativeModules.OmiSecureStore?.respondOpenSkyConfirmation?.(allowed),
+        );
+      } else if (event.type === 'finished') {
+        setOpenSkyAnswer(event.answer || 'Task finished.'); setOpenSkyBusy(false); setOpenSkyStatus('Finished');
+      } else if (event.type === 'error') {
+        setOpenSkyError(event.text || 'Omi could not complete the task.'); setOpenSkyBusy(false); setOpenSkyStatus('Stopped with an error');
+      } else if (event.type === 'status' || event.type === 'tool') {
+        setOpenSkyStatus(event.text || 'Omi is working…');
+        if (event.text) setOpenSkySteps(current => [...current.slice(-7), event.text!]);
+      } else if (event.type === 'say' && event.text) {
+        setOpenSkySteps(current => [...current.slice(-7), event.text!]);
+      }
+    });
+    return () => subscription?.remove();
+  }, [onOpenSkyConfirm]);
   const generateScene = async (direction = '') => {
     setStoryBusy(true);
     setStoryError('');
@@ -103,7 +140,7 @@ export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenCha
     <View style={s.hero}>
       <Text style={[s.kicker, {color: p.accent}]}>OMI STUDIO · FREE & LOCAL</Text>
       <Text style={[s.title, {color: p.text}]}>Small tools. Your device.</Text>
-      <Text style={[s.copy, {color: p.muted}]}>Three demos work without API keys or network calls. Your CSV and bookings stay on this Mac.</Text>
+      <Text style={[s.copy, {color: p.muted}]}>Story, CSV, and booking demos need no cloud API key. Your CSV and bookings stay on this Mac; Live Desk uses the model selected in Omi chat.</Text>
     </View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabs}>
       {([['worlds', 'Tiny Worlds', '✦'], ['detective', 'Data Detective', '⌕'], ['desk', 'Front Desk', '◷'], ['live', 'Live Desk', '◉']] as [Tool, string, string][]).map(([id, label, icon]) =>
@@ -162,13 +199,34 @@ export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenCha
 
     {tool === 'live' && <View style={[s.card, {backgroundColor: p.panel, borderColor: p.line}]}>
       <Text style={[s.heading, {color: p.text}]}>Live Desk</Text>
-      <Text style={[s.copy, {color: p.muted}]}>Skydive-style workflow for working alongside Omi. Omi can act on supported desktop apps from chat; this build does not stream your screen or listen continuously.</Text>
-      <View style={[s.scene, {backgroundColor: p.elevated, borderColor: p.outline}]}><Text style={{fontSize: 28, marginBottom: 10}}>◉</Text><Text style={[s.subhead, {color: p.text}]}>A clear, user-controlled session</Text><Text style={[s.copy, {color: p.muted}]}>Choose a local model in Settings → Models for no per-request API charge. Screen capture and always-on voice are not part of this demo.</Text></View>
+      <Text style={[s.copy, {color: p.muted}]}>Omi can use a local vision model to view this screen and operate the mouse or keyboard. Screenshots and task text stay on this Mac. Sensitive actions pause for your approval. Microphone and always-on listening stay off.</Text>
+      <View style={[s.scene, {backgroundColor: p.elevated, borderColor: p.outline}]}><Text style={{fontSize: 28, marginBottom: 10}}>◉</Text><Text style={[s.subhead, {color: p.text}]}>Local screen session</Text><Text style={[s.copy, {color: p.muted}]}>{openSkyProvider ? `Ready to use ${openSkyProvider.model} through your local model server.` : 'Choose a local vision model such as qwen3.5, gemma3, or a vision model in Settings → Models.'} macOS may ask for Screen Recording and Accessibility access.</Text></View>
       <Field label="What should Omi help with?" value={livePrompt} onChangeText={setLivePrompt} placeholder="Describe the task…" multiline />
-      <Primary label="Continue in Omi chat" disabled={!livePrompt.trim()} onPress={() => onOpenChat(livePrompt)} />
-      <Text style={[s.small, {color: p.muted, marginTop: 10}]}>Free screen-agent alternative: Freefall (MIT, install separately). Review its permissions and setup before connecting it to your desktop.</Text>
+      {!openSkyReady ? <Primary label={openSkyBusy ? 'Setting up…' : 'Set up desktop control'} disabled={openSkyBusy} onPress={() => {
+        setOpenSkyBusy(true); setOpenSkyError(''); setOpenSkyStatus('Preparing Omi desktop control…');
+        void NativeModules.OmiSecureStore?.setupOpenSkyRuntime?.().then(() => { setOpenSkyReady(true); setOpenSkyBusy(false); setOpenSkyStatus('Desktop control is ready on this Mac.'); }).catch((error: unknown) => {
+          setOpenSkyBusy(false); setOpenSkyStatus('Setup did not finish'); setOpenSkyError(error instanceof Error ? error.message : 'Could not set up desktop control.');
+        });
+      }} /> : <View style={s.row}>
+        <Primary label={openSkyBusy ? 'Omi is working…' : 'Start local desktop task'} disabled={openSkyBusy || !livePrompt.trim() || !openSkyProvider} onPress={() => {
+          if (!openSkyProvider) return;
+          const selectedLocalModel = openSkyProvider;
+          void onOpenSkyConfirm('Omi will capture the screen and control the mouse/keyboard for this task. Screen images and task text go only to your local model server. Sensitive actions will ask before running.').then(async allowed => {
+            if (!allowed) return;
+            setOpenSkyBusy(true); setOpenSkyError(''); setOpenSkyAnswer(''); setOpenSkySteps([]); setOpenSkyStatus('Omi is starting…');
+            try { await NativeModules.OmiSecureStore?.startOpenSkyTask?.(livePrompt.trim(), selectedLocalModel.baseUrl, selectedLocalModel.model); }
+            catch (error) { setOpenSkyBusy(false); setOpenSkyError(error instanceof Error ? error.message : 'Could not start desktop control.'); }
+          });
+        }} />
+        {openSkyBusy && <Action label="Stop" onPress={() => { void NativeModules.OmiSecureStore?.stopOpenSkyTask?.(); setOpenSkyBusy(false); setOpenSkyStatus('Stopped by you'); }} />}
+      </View>}
+      {!!openSkyStatus && <Text style={[s.small, {color: p.accent, marginTop: 10}]}>{openSkyStatus}</Text>}
+      {openSkyBusy && openSkySteps.map((step, index) => <Text key={`${index}-${step}`} style={[s.small, {color: p.muted, marginTop: 5}]}>· {step}</Text>)}
+      {!!openSkyError && <Text style={[s.small, {color: '#F28B82', marginTop: 8}]}>{openSkyError}</Text>}
+      {!!openSkyAnswer && <View style={[s.scene, {backgroundColor: p.elevated, borderColor: p.outline, marginTop: 12}]}><Text style={[s.copy, {color: p.text}]}>{openSkyAnswer}</Text></View>}
+      <Action label="Continue as a normal Omi chat" onPress={() => { if (livePrompt.trim()) onOpenChat(livePrompt); }} />
     </View>}
-    <Text style={[s.footer, {color: p.muted}]}>Local demo · no API key · no paid calls</Text>
+    <Text style={[s.footer, {color: p.muted}]}>Local demos · Live Desk follows your selected chat model</Text>
   </ScrollView>;
 }
 

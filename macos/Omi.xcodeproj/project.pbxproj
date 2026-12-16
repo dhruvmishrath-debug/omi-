@@ -11,6 +11,9 @@
 		0A11A9E10000000000000003 /* host.py in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000004 /* host.py */; };
 		0A11A9E10000000000000005 /* wireless.py in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000006 /* wireless.py */; };
 		0A11A9E10000000000000007 /* workspace_chat.py in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000008 /* workspace_chat.py */; };
+		0A11A9E10000000000000009 /* omi_opensky_runner.py in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000010 /* omi_opensky_runner.py */; };
+		0A11A9E10000000000000011 /* opensky-src in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000012 /* opensky-src */; };
+		0A11A9E10000000000000013 /* OpenSky MIT License in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000014 /* OpenSky MIT License */; };
 		5142014D2437B4B30078DB4F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5142014C2437B4B30078DB4F /* AppDelegate.swift */; };
 		514201522437B4B40078DB4F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 514201512437B4B40078DB4F /* Assets.xcassets */; };
 		5142015B2437B4B30078DB4F /* OmiSecureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5142015D2437B4B30078DB4F /* OmiSecureStore.swift */; };
@@ -29,6 +32,9 @@
 		0A11A9E10000000000000004 /* host.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; name = host.py; path = ../companion/host.py; sourceTree = SOURCE_ROOT; };
 		0A11A9E10000000000000006 /* wireless.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; name = wireless.py; path = ../companion/wireless.py; sourceTree = SOURCE_ROOT; };
 		0A11A9E10000000000000008 /* workspace_chat.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; name = workspace_chat.py; path = ../companion/workspace_chat.py; sourceTree = SOURCE_ROOT; };
+		0A11A9E10000000000000010 /* omi_opensky_runner.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; name = omi_opensky_runner.py; path = ../agent/omi_opensky_runner.py; sourceTree = SOURCE_ROOT; };
+		0A11A9E10000000000000012 /* opensky-src */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opensky-src"; path = ../vendor/opensky/src; sourceTree = SOURCE_ROOT; };
+		0A11A9E10000000000000014 /* OpenSky MIT License */ = {isa = PBXFileReference; lastKnownFileType = text; name = "OpenSky MIT License"; path = ../vendor/opensky/LICENSE; sourceTree = SOURCE_ROOT; };
 		13B07F961A680F5B00A75B9A /* Omi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Omi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B990105495953EE90172BEA /* Pods-Omi-macOS.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Omi-macOS.debug.xcconfig"; path = "Target Support Files/Pods-Omi-macOS/Pods-Omi-macOS.debug.xcconfig"; sourceTree = "<group>"; };
 		514201492437B4B30078DB4F /* Omi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Omi.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -117,6 +123,9 @@
 				0A11A9E10000000000000004 /* host.py */,
 				0A11A9E10000000000000006 /* wireless.py */,
 				0A11A9E10000000000000008 /* workspace_chat.py */,
+				0A11A9E10000000000000010 /* omi_opensky_runner.py */,
+				0A11A9E10000000000000012 /* opensky-src */,
+				0A11A9E10000000000000014 /* OpenSky MIT License */,
 				5142014A2437B4B30078DB4F /* Omi-macOS */,
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				83CBBA001A601CBA00E9B192 /* Products */,
@@ -232,6 +241,9 @@
 				0A11A9E10000000000000003 /* host.py in Resources */,
 				0A11A9E10000000000000005 /* wireless.py in Resources */,
 				0A11A9E10000000000000007 /* workspace_chat.py in Resources */,
+				0A11A9E10000000000000009 /* omi_opensky_runner.py in Resources */,
+				0A11A9E10000000000000011 /* opensky-src in Resources */,
+				0A11A9E10000000000000013 /* OpenSky MIT License in Resources */,
 				514201522437B4B40078DB4F /* Assets.xcassets in Resources */,
 				AE99BC4DBCD63E0CD7EA24B5 /* PrivacyInfo.xcprivacy in Resources */,
 			);

@@ -5,6 +5,7 @@ import {
   loadProviders,
   providerCostLabel,
   recentChatContext,
+  saveProviderSecret,
   TERMINAL_PROVIDER_KEYS,
   type ProviderConfig,
 } from '../models';
@@ -90,6 +91,18 @@ test('every non-CLI provider maps to a terminal agent key, with free local label
   expect(TERMINAL_PROVIDER_KEYS['OpenCode Console']).toBe('opencode-console');
   expect(providerCostLabel('Ollama')).toBe('Free · local');
   expect(providerCostLabel('OpenAI')).toBe('Your API key');
+});
+
+test('API keys are written only through the macOS Keychain secure-store bridge', async () => {
+  const setSecret = NativeModules.OmiSecureStore.setSecret as jest.Mock;
+  await saveProviderSecret('openai-1', 'sk-local-test-value');
+  expect(setSecret).toHaveBeenCalledWith('provider.openai-1', 'sk-local-test-value');
+});
+
+test('API key setup reports when secure Keychain storage fails', async () => {
+  (NativeModules.OmiSecureStore.setSecret as jest.Mock).mockResolvedValueOnce(false);
+  await expect(saveProviderSecret('openai-1', 'sk-local-test-value'))
+    .rejects.toThrow('Omi could not securely save the API key in macOS Keychain.');
 });
 
 test('loads the legacy Ollama model with its original provider ID and settings', async () => {

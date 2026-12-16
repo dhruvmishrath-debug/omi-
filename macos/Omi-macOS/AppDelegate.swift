@@ -30,6 +30,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   private var reactNativeDelegate: ReactNativeDelegate!
   var reactNativeFactory: RCTReactNativeFactory!
   private var miniPanel: NSPanel?
+  private var openSkyPanel: NSPanel?
+  private let openSkyPointer = OmiOpenSkyPointerState()
+  private var openSkyObserver: NSObjectProtocol?
   private var activationObservers: [NSObjectProtocol] = []
   private var workspaceObservers: [NSObjectProtocol] = []
 
@@ -46,6 +49,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let center = NotificationCenter.default
+    openSkyObserver = center.addObserver(forName: Notification.Name("OmiOpenSkyEvent"), object: nil, queue: .main) { [weak self] note in
+      self?.handleOpenSkyEvent(note.userInfo ?? [:])
+    }
     activationObservers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: NSApp, queue: .main) { _ in
       self.updateOmiMiniPanelLevel()
     })
@@ -78,6 +84,61 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         self?.updateOmiMiniPanelLevel(omiIsActive: isOmiActive)
       }
     })
+  }
+
+  private func handleOpenSkyEvent(_ event: [AnyHashable: Any]) {
+    let type = event["type"] as? String ?? ""
+    if type == "overlay", let operation = event["op"] as? String, let args = event["args"] as? [String: Any] {
+      if operation == "clear" {
+        openSkyPointer.hide()
+        openSkyPanel?.orderOut(nil)
+        return
+      }
+      guard operation == "point" || operation == "pulse", let x = args["x"] as? CGFloat, let y = args["y"] as? CGFloat else { return }
+      let screen = NSScreen.main ?? NSScreen.screens.first
+      guard let screen else { return }
+      let scale = screen.backingScaleFactor
+      let point = CGPoint(x: x / scale, y: screen.frame.height - y / scale)
+      openSkyPointer.show(at: point, label: args["label"] as? String ?? "", pulse: operation == "pulse")
+      showOpenSkyPanel(on: screen)
+      return
+    }
+    if type == "finished" || type == "error" {
+      let point = openSkyPointer.point
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+        guard let self, self.openSkyPointer.point == point else { return }
+        self.openSkyPointer.hide()
+        self.openSkyPanel?.orderOut(nil)
+      }
+    } else if type == "status" && (event["text"] as? String == "Stopped by you" || event["text"] as? String == "Stopped") {
+      openSkyPointer.hide()
+      openSkyPanel?.orderOut(nil)
+    }
+  }
+
+  private func showOpenSkyPanel(on screen: NSScreen) {
+    let panel: NSPanel
+    if let existing = openSkyPanel {
+      panel = existing
+      if panel.frame != screen.frame { panel.setFrame(screen.frame, display: true) }
+    } else {
+      panel = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+      panel.title = "Omi desktop control"
+      panel.level = .screenSaver
+      panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+      panel.hidesOnDeactivate = false
+      panel.isOpaque = false
+      panel.backgroundColor = .clear
+      panel.hasShadow = false
+      panel.ignoresMouseEvents = true
+      let hosting = NSHostingView(rootView: OmiOpenSkyPointerView(state: openSkyPointer))
+      hosting.wantsLayer = true
+      hosting.layer?.isOpaque = false
+      hosting.layer?.backgroundColor = NSColor.clear.cgColor
+      panel.contentView = hosting
+      openSkyPanel = panel
+    }
+    panel.orderFrontRegardless()
   }
 
   func showOmiMiniPanel(openMain: @escaping () -> Void) {
@@ -137,8 +198,59 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   deinit {
     activationObservers.forEach(NotificationCenter.default.removeObserver)
     workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+    if let openSkyObserver { NotificationCenter.default.removeObserver(openSkyObserver) }
   }
 
+}
+
+private final class OmiOpenSkyPointerState: ObservableObject {
+  @Published var point: CGPoint?
+  @Published var label = ""
+  @Published var pulse = false
+
+  func show(at point: CGPoint, label: String, pulse: Bool) {
+    self.point = point
+    self.label = label
+    self.pulse = pulse
+  }
+
+  func hide() { point = nil; label = ""; pulse = false }
+}
+
+private struct OmiOpenSkyPointerView: View {
+  @ObservedObject var state: OmiOpenSkyPointerState
+
+  var body: some View {
+    GeometryReader { geometry in
+      ZStack(alignment: .topLeading) {
+        if let point = state.point {
+          Circle()
+            .stroke(Color.orange.opacity(0.9), lineWidth: 2)
+            .frame(width: state.pulse ? 38 : 24, height: state.pulse ? 38 : 24)
+            .position(x: point.x, y: point.y)
+            .shadow(color: .black.opacity(0.65), radius: 3)
+          Image(systemName: "cursorarrow")
+            .font(.system(size: 28, weight: .bold))
+            .foregroundStyle(Color(red: 1, green: 0.56, blue: 0.28))
+            .shadow(color: .black.opacity(0.85), radius: 3, x: 1, y: 2)
+            .position(x: point.x + 7, y: point.y + 13)
+          if !state.label.isEmpty {
+            Text(state.label)
+              .font(.system(size: 12, weight: .semibold))
+              .foregroundStyle(.white)
+              .padding(.horizontal, 9)
+              .padding(.vertical, 5)
+              .background(.black.opacity(0.82), in: Capsule())
+              .position(x: min(point.x + 88, geometry.size.width - 88), y: min(point.y + 36, geometry.size.height - 18))
+          }
+        }
+      }
+      .frame(width: geometry.size.width, height: geometry.size.height)
+      .background(Color.clear)
+    }
+    .background(Color.clear)
+    .allowsHitTesting(false)
+  }
 }
 
 // MARK: - React Native Delegate
