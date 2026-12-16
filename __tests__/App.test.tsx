@@ -168,6 +168,7 @@ test('Mini requests use inline approval, keep the main draft, and save the reply
 
     expect(askProvider).toHaveBeenCalledWith(
       provider, expect.any(Array), '/tmp/my-project', 'Plan', [], expect.any(AbortSignal),
+      expect.any(String), expect.any(Function), false,
     );
     expect(updateMiniState.mock.lastCall?.[0].reply).toMatchObject({ id: 'sample-mini-request', text: 'Mini reply' });
     expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Explain this code'].at(-1)).toMatchObject({ role: 'assistant', text: 'Mini reply' });

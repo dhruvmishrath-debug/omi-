@@ -125,6 +125,7 @@ test('Code mode runs the free terminal agent with a local model and no API key',
     'http://127.0.0.1:11434/v1',
     '',
     'auto',
+    '',
   );
 });
 
@@ -138,6 +139,7 @@ test('Plan mode with a workspace runs the terminal agent read-only', async () =>
     'http://127.0.0.1:11434/v1',
     '',
     'plan',
+    '',
   );
 });
 
@@ -157,6 +159,7 @@ test('Code mode passes the user API key through for a famous cloud model', async
     'https://api.openai.com/v1',
     'sk-test-key',
     'auto',
+    '',
   );
 });
 
