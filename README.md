@@ -35,6 +35,7 @@ If Omi is useful to you, [star the repository](https://github.com/dhruvmishrath-
 
 - [What Omi is](#what-omi-is)
 - [Features](#features)
+- [Omi Studio](#omi-studio)
 - [Downloads and platform status](#downloads-and-platform-status)
 - [Quick start for macOS](#quick-start-for-macos)
 - [Connect an AI model](#connect-an-ai-model)
@@ -81,7 +82,19 @@ Omi is designed around local control. You choose where project files live and wh
 | Mini | Use Omi’s floating desktop interface for quick prompts and chat switching. |
 | Phone companion | View host conversations and send prompts from Android or iOS after pairing. |
 | Optional controls | Share the Mac screen and use supported cursor actions after granting permissions. |
+| Omi Studio | Try Tiny Worlds, local CSV insights, and a sample appointment calendar without API keys. |
 | Playbooks | Use the repository’s Markdown task guides in [`skills/`](skills/README.md). |
+
+## Omi Studio
+
+Open **Studio** from the sidebar for three free demos and Live Desk:
+
+- **Tiny Worlds** writes a short story locally with a configured Ollama or llama.cpp model. If no local model is configured or reachable, it uses offline story templates. Decorative scene art is included; AI image generation is not part of this free demo.
+- **Data Detective** reads a selected CSV on this Mac, computes basic summaries and charts locally, and can save a Markdown findings report into the selected workspace. It does not use a hosted agent or Python sandbox.
+- **Front Desk** demonstrates a sample business calendar. Appointment requests require confirmation and are saved in Omi’s local preferences; no real calendar or booking service is connected.
+- **Live Desk** opens a task in Omi chat so you can use the computer actions already supported by Omi. This is not continuous screen streaming or always-on voice. For a separate open-source desktop agent with a closer Skydive-style workflow, see [Freefall](https://github.com/walidboulanouar/freefall); it is not bundled with Omi and requires its own install and permissions.
+
+The demos make no hosted model or image-generation requests. Local models use your Mac’s compute and may need a separate model download.
 
 ## Downloads and platform status
 

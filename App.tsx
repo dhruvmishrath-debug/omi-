@@ -23,6 +23,7 @@ import { interpretLocalCommand, isOmiLocalModel, OMI_LOCAL_URL } from './models'
 import { COLORS } from './companion/omiTheme';
 import {AvatarPicker, DesktopTheme, IconButton, Landscape, Sidebar, Starters, SurfaceButton, Toolbar, palettes, usePalette, type Mascot, type Panel, type Screen} from './companion/DesktopUI';
 import {OmiIcon, type OmiIconName} from './companion/OmiIcon';
+import {StudioScreen} from './companion/StudioScreen';
 
 // macOS adds pasteboard props to TextInput; the shared RN type surface omits them.
 const PasteableTextInput = TextInput as React.ComponentType<any>;
@@ -1386,6 +1387,16 @@ function App() {
             onRunNow={runAutomationNow}
             onAddWorkspace={() => { setSettingsTab('Environments'); nav('settings'); }}
             onAddProvider={() => { setSettingsTab('Models'); nav('settings'); }}
+          />
+        ) : screen === 'studio' ? (
+          <StudioScreen
+            workspace={activeWorkspace}
+            providers={providers}
+            onChooseWorkspace={() => { void pickWorkspace(); }}
+            onOpenChat={prompt => {
+              setScreen('home'); setPanel('Chat'); setSelectedTask(null); setAttachments([]); setDraft(prompt);
+              requestAnimationFrame(() => inputRef.current?.focus());
+            }}
           />
         ) : (
           <View style={[styles.content, {paddingHorizontal: chatInset}]}>

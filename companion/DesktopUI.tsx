@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import {OmiIcon, type OmiIconName} from './OmiIcon';
 
-export type Screen = 'home' | 'history' | 'library' | 'images' | 'automations' | 'settings';
+export type Screen = 'home' | 'history' | 'library' | 'images' | 'automations' | 'studio' | 'settings';
 export type Panel = 'Chat' | 'Activity' | 'Files' | 'Terminal' | 'Browser';
 export type Mascot = 'omi' | 'khushi';
 export const avatarImages = {omi: require('../assets/omi-mascot.png'), khushi: require('../assets/khushi.png')};
@@ -65,6 +65,7 @@ const links: {screen: Screen; title: string; icon: OmiIconName}[] = [
   {screen: 'library', title: 'Library', icon: 'library'},
   {screen: 'images', title: 'Images', icon: 'image'},
   {screen: 'automations', title: 'Automations', icon: 'automation'},
+  {screen: 'studio', title: 'Studio', icon: 'sparkles'},
 ];
 
 type SidebarProps = {
