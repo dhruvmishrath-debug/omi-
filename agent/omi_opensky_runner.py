@@ -10,8 +10,14 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
+
+DESKTOP_RECOVERY_SKILL = (
+    "When a tool reports a permission error, stop and report the exact missing permission. "
+    "Do not retry the blocked action or attempt to change privacy settings. "
+    "If the screen does not confirm an action, inspect the current state before choosing a different next step."
+)
 
 _protocol_output = None
 _protocol_lock = threading.Lock()
@@ -471,11 +477,18 @@ def main() -> int:
             app, query = quick_task
             executor = _native_executor
             emit("status", text=f"Opening {app}…")
+            open_args = ["/usr/bin/open", "-a", app]
+            if query and config.get("input_allowed") is False:
+                # Open the requested search in the chosen browser without screen or input access.
+                open_args.append("https://www.google.com/search?" + urlencode({"q": query}))
             try:
-                subprocess.run(["/usr/bin/open", "-a", app], check=True, timeout=10, capture_output=True)
+                subprocess.run(open_args, check=True, timeout=10, capture_output=True)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 emit("error", text=f"Couldn’t open {app}. Check its name in Applications and try again.")
                 return 1
+            if len(open_args) > 3:
+                emit("finished", answer=f"Sent the search for “{query}” to {app}.")
+                return 0
             deadline = time.monotonic() + 8
             while True:
                 front = executor._call("frontmost")
@@ -502,6 +515,16 @@ def main() -> int:
                 emit("finished", answer=f"Opened {app}.")
             return 0
 
+        missing = []
+        if config.get("screen_capture_allowed") is not True:
+            missing.append("Screen & System Audio Recording")
+        if config.get("input_allowed") is not True:
+            missing.append("Accessibility")
+        if missing:
+            emit("error", text="macOS still requires " + " and ".join(missing)
+                 + " for this task. Open Omi Settings → Computer use, enable the missing access for Omi, then reopen Omi if macOS asks.")
+            return 1
+
         # A compound request often fails when a small local vision model tries
         # to click an app name inside Omi. Activate the user's explicit first
         # target first, verify it is foreground, then let the selected local
@@ -526,7 +549,7 @@ def main() -> int:
             freefall_source = os.environ.get("OMI_FREEFALL_SOURCE", "")
             if not freefall_source or not os.path.isfile(os.path.join(freefall_source, "freefall", "__init__.py")):
                 raise ValueError("The Omi desktop runtime is not set up yet. Open Settings → Computer Use and choose Set up.")
-            config["prompt"] = prompt + "\nPrefer visible mouse clicks and scrolling for navigation. Click the intended field before typing."
+            config["prompt"] = prompt + "\nPrefer visible mouse clicks and scrolling for navigation. Click the intended field before typing.\n" + DESKTOP_RECOVERY_SKILL
             return _run_freefall(config, freefall_source)
         sys.path.insert(0, source)
 
@@ -614,7 +637,7 @@ def main() -> int:
             confirm_all=access_mode == "ask-every-time",
             reasoning_effort=reasoning_effort,
             on_event=lambda kind, text: emit(kind, text=text),
-            instructions=("This is macOS. Use visible mouse clicks and scrolling for navigation. Click the intended field before typing. Use Command shortcuts only if needed. "
+            instructions=(DESKTOP_RECOVERY_SKILL + " This is macOS. Use visible mouse clicks and scrolling for navigation. Click the intended field before typing. Use Command shortcuts only if needed. "
                           "Prefer the named controls in the latest accessibility list; use pixels only when no matching control exists. "
                           "Accept short, natural commands and carry them through end to end. If Omi's startup step already opened and verified the requested first app, inspect the current screenshot and continue there; otherwise open the exact requested app first. "
                           "Never type into Omi when the task names another app. Search in the requested app or browser, and use Finder for folder tasks. "

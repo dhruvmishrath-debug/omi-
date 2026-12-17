@@ -7,6 +7,7 @@ These are reusable Agent Skills–style playbooks for Omi contributors and codin
 | Skill | Use it for |
 | --- | --- |
 | [Project map](omi-project-map/SKILL.md) | Orienting in the Omi repository before making a change |
+| [Desktop recovery](omi-desktop-recovery/SKILL.md) | Recovering from missing permissions and unexpected desktop results |
 | [Bug fix](omi-bug-fix/SKILL.md) | Reproducing and fixing a specific defect |
 | [UI and UX](omi-ui-ux/SKILL.md) | Improving desktop or companion screens |
 | [Code review](omi-code-review/SKILL.md) | Reviewing a diff and reporting actionable findings |

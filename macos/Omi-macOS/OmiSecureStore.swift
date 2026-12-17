@@ -516,6 +516,19 @@ class OmiSecureStore: NSObject {
     resolve(ready)
   }
 
+  @objc(openDesktopPrivacySettings:resolver:rejecter:)
+  func openDesktopPrivacySettings(_ pane: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      let anchor = pane == "screen" ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
+      guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)"),
+            NSWorkspace.shared.open(url) else {
+        reject("desktop_privacy_settings", "Open System Settings → Privacy & Security.", nil)
+        return
+      }
+      resolve(true)
+    }
+  }
+
   @objc(startOpenSkyTask:baseUrl:model:engine:accessMode:resolver:rejecter:)
   func startOpenSkyTask(_ prompt: String, baseUrl: String, model: String, engine: String, accessMode: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     let host = URLComponents(string: baseUrl)?.host?.lowercased() ?? ""
@@ -571,7 +584,12 @@ class OmiSecureStore: NSObject {
       Self.openSkyProcess = process
       Self.openSkyInput = input.fileHandleForWriting
       let normalizedAccessMode = ["ask-every-time", "ask-sensitive", "full-access"].contains(accessMode) ? accessMode : "ask-sensitive"
-      let configuration = try JSONSerialization.data(withJSONObject: ["prompt": prompt, "base_url": baseUrl, "model": model, "engine": normalizedEngine, "access_mode": normalizedAccessMode])
+      let configuration = try JSONSerialization.data(withJSONObject: [
+        "prompt": prompt, "base_url": baseUrl, "model": model, "engine": normalizedEngine,
+        "access_mode": normalizedAccessMode,
+        "screen_capture_allowed": CGPreflightScreenCaptureAccess(),
+        "input_allowed": AXIsProcessTrusted() && CGPreflightPostEventAccess(),
+      ])
       try input.fileHandleForWriting.write(contentsOf: configuration + Data([0x0A]))
       Self.openSkyEvent(["type": "pointerStart"])
       Self.openSkyLock.unlock()

@@ -2894,6 +2894,14 @@ function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot
       </>}
       {(selected === 'Computer Use' || selected === 'Computer use') && <>
         <View style={styles.infoBanner}><Text style={styles.infoBannerText}>Desktop control runs only when you turn it on in the chat bar and send Omi a desktop task. Omi uses your selected local vision model; screenshots stay on this Mac. Approval lasts for this Omi session and resets when you turn Desktop control off or quit.</Text></View>
+        {([['screen', 'Screen & System Audio Recording'], ['input', 'Accessibility']] as const).map(([pane, title]) => (
+          <SettingRow key={pane} title={title}
+            detail={pane === 'screen' ? 'Lets Omi see the screen for desktop tasks.' : 'Lets Omi use the mouse and keyboard.'}
+            value="Open Settings" onPress={() => {
+              void NativeModules.OmiSecureStore?.openDesktopPrivacySettings?.(pane)
+                .catch(() => Alert.alert('System Settings', 'Open Privacy & Security to manage access for Omi.'));
+            }} />
+        ))}
         <SettingRow title="Desktop control runtime" detail="Prepare Omi’s local screen, mouse, and keyboard tools." value={desktopRuntimeBusy ? 'Setting up…' : desktopRuntimeReady && desktopFlowReady ? 'Both ready' : desktopRuntimeReady ? 'Omi Vision ready' : desktopFlowReady ? 'Omi Flow ready' : 'Set up'} onPress={desktopRuntimeBusy || desktopRuntimeReady && desktopFlowReady ? undefined : onSetupDesktopControl} />
         <SettingRow title="Desktop engine" detail="Choose which local Omi engine carries out desktop tasks. Only one controls the mouse at a time." value={desktopEngine === 'flow' ? 'Omi Flow' : 'Omi Vision'} onPress={() => onDesktopEngine(desktopEngine === 'omi' ? 'flow' : 'omi')} />
         <SettingRow title="Allow desktop control in chat" detail="Turn this on from the chat bar when you want Omi to carry out desktop tasks." value={desktopControlEnabled ? 'On' : 'Off'} onPress={() => onDesktopControlEnabled(!desktopControlEnabled)} />
