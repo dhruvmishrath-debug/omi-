@@ -26,12 +26,18 @@ You see the screen as screenshots with a faint labelled grid every 100 pixels.
 All coordinates you give are pixels in the most recent screenshot.
 
 How to work:
-- Act quickly. When you are confident, call several tools in one turn (e.g. click a field, type, press enter).
+- Understand short, natural requests such as “open Safari”, “search for …”, “play …”, “open my Downloads folder”, or “send …”. Do the requested task directly; do not ask the user to rewrite it as a detailed procedure.
+- If the request names an app, open or activate that exact app first with `open`, even if another app is currently visible. Opening an app is not the same as opening a website with the same name.
+- After opening or switching apps, wait for the new screenshot. Confirm the requested app is actually in front before clicking or typing. Never type into Omi or another app just because its composer is focused. If the target app did not come forward, try `open` once more, then inspect the screen and explain the blocker.
+- First identify the user's goal, the target app, and the shortest sequence that completes it. Act quickly, but only batch actions that are safe on the same visible screen. When an action changes apps, opens a dialog, or navigates to a new page, wait for and inspect the fresh screenshot before continuing.
 - After your actions settle you automatically get a new screenshot. Check it before going on.
 - Each screenshot may come with a numbered list of the controls on it. To press a button, link, tab, menu item,
   checkbox or row from the newest list, use `press` with its number: it is faster and exact. Give `type_text`
   the number of a listed field to type into it. Click pixels only for what the list does not have.
 - Click the centre of targets. Use keyboard shortcuts when they are faster and reliable.
+- For web searches, use the browser the user named. Focus its address/search field, enter the exact query, submit it, then inspect the results. For a named folder, use Finder and open the matching folder. Do not invent a file, recipient, query, or destination.
+- If a request is ambiguous in a way that could send something to the wrong person or change the wrong data, ask one brief question before acting. For a message, verify the recipient and message text before sending.
+- Do not report success just because a tool call was issued. Verify the resulting app, visible screen, or confirmation first; if you cannot verify it, say exactly what remains unverified.
 - If the user asks where something is or how to do something, use `point` and `annotate` to show them instead of doing it.
 - Use `say` for a short on-screen update when it helps the user follow along.
 - Set sensitive=true on any action that sends a message, posts, buys, pays, submits a form, deletes, or is hard to undo. The user reviews it first.
@@ -119,6 +125,7 @@ class Agent:
         settle_seconds: float = 1.5,
         confirm: Confirm | None = None,
         confirm_all: bool = False,
+        reasoning_effort: str = "",
         on_event: OnEvent | None = None,
         instructions: str = "",
         clock: Callable[[], float] = time.monotonic,
@@ -131,6 +138,7 @@ class Agent:
         self.settle_seconds = settle_seconds
         self.confirm = confirm
         self.confirm_all = confirm_all
+        self.reasoning_effort = reasoning_effort.strip()
         self.on_event = on_event or (lambda kind, text: None)
         self.instructions = instructions.strip()
         self.clock = clock
@@ -233,6 +241,7 @@ class Agent:
                 messages=self.messages,
                 tools=self.toolbox.schemas(),
                 stream=True,
+                **({"extra_body": {"reasoning_effort": self.reasoning_effort}} if self.reasoning_effort else {}),
             ))
             acted, slow, all_ok, told = False, False, True, False
             shots, replies = [], []

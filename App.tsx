@@ -194,10 +194,17 @@ function App() {
     confirm: (text: string) => Promise<boolean>;
   } | null>(null);
   const approveDesktopSession = async (description: string) => {
+    // Choosing Full access already records the user's one-time consent. Don't
+    // add a second session prompt before the first task starts.
+    if (computerAccessMode === 'full-access') {
+      desktopSessionApprovedRef.current = true;
+      setDesktopSessionApproved(true);
+      return true;
+    }
     if (desktopSessionApprovedRef.current) return true;
     const allowed = await requestConfirmation(
       'Allow Omi to use the desktop this session?',
-      `${description}\n\nThis permission lasts until you turn Desktop control off or quit Omi. Sensitive actions still ask separately.`,
+      `${description}\n\nThis permission lasts until you turn Desktop control off or quit Omi. Actions follow your approval setting.`,
       'Allow for this session',
     );
     if (allowed) {
@@ -296,7 +303,13 @@ function App() {
       if (instructions) setCustomInstructions(instructions);
       if (notify) setNotifications(notify === 'true');
       if (osNotify) setOsNotifications(osNotify === 'true');
-      if (computerAccess === 'ask-every-time' || computerAccess === 'ask-sensitive' || computerAccess === 'full-access') setComputerAccessMode(computerAccess);
+      if (computerAccess === 'ask-every-time' || computerAccess === 'ask-sensitive' || computerAccess === 'full-access') {
+        setComputerAccessMode(computerAccess);
+        if (computerAccess === 'full-access') {
+          desktopSessionApprovedRef.current = true;
+          setDesktopSessionApproved(true);
+        }
+      }
       if (collaboration) setCollaborativeMode(collaboration === 'true');
       if (browser === 'Google Chrome' || browser === 'Safari') setPreferredBrowser(browser);
       if (theme === 'system' || theme === 'light' || theme === 'dark' || theme === 'night') setThemeMode(theme);
@@ -457,7 +470,11 @@ function App() {
       else if (action === 'search') openSearch();
       else if (action === 'settings') { setNarrowSidebarOpen(false); setProfileMenuOpen(false); setSearchOpen(false); setQuery(''); setSettingsTab('General'); setScreen('settings'); setMenu(null); }
     });
-    return () => listener?.remove();
+    const clipboard = shortcuts?.addListener('OmiClipboardPaste', ({items, error}: {items?: Attachment[]; error?: string}) => {
+      if (error) Alert.alert('Could not paste', error);
+      if (items?.length) setAttachments(current => [...new Map([...current, ...items].map(item => [item.path, item])).values()].slice(0, 6));
+    });
+    return () => { listener?.remove(); clipboard?.remove(); };
   }, [startNewTask, openSearch]);
 
   useEffect(() => {
@@ -723,10 +740,12 @@ function App() {
         desktopHandlers.current = {
           finish,
           progress: text => setWorkingLabel(text),
-          confirm: text => requestConfirmation('Approve this desktop action?', text, 'Allow'),
+          confirm: text => computerAccessMode === 'full-access'
+            ? Promise.resolve(true)
+            : requestConfirmation('Approve this desktop action?', text, 'Allow'),
         };
         try {
-          await store.startOpenSkyTask(value, desktopProvider.baseUrl, desktopProvider.model, desktopEngine);
+          await store.startOpenSkyTask(value, desktopProvider.baseUrl, desktopProvider.model, desktopEngine, computerAccessMode);
           desktopRunsInBackground = true;
         } catch (error) {
           desktopHandlers.current = null;
@@ -1216,7 +1235,17 @@ function App() {
   };
 
   const setAccess = (value: ComputerAccessMode, mini = false) => {
-    const apply = () => { setComputerAccessMode(value); savePreference('computerAccessMode', value); };
+    const apply = () => {
+      setComputerAccessMode(value);
+      savePreference('computerAccessMode', value);
+      if (value === 'full-access') {
+        desktopSessionApprovedRef.current = true;
+        setDesktopSessionApproved(true);
+      } else {
+        desktopSessionApprovedRef.current = false;
+        setDesktopSessionApproved(false);
+      }
+    };
     if (value === 'full-access' && value !== computerAccessMode) {
       void requestConfirmation('Enable Full access?', 'Omi will run supported actions without its own approval prompts. macOS and model permissions still apply.', 'Enable', mini).then(allowed => { if (allowed) apply(); });
     } else {
@@ -1290,11 +1319,13 @@ function App() {
 
   const pasteAttachments = async () => {
     const paste = NativeModules.OmiSecureStore?.pasteAttachments;
-    if (!paste || attachmentPicker.current || attachments.length >= 6) return;
+    const read = NativeModules.OmiSecureStore?.readClipboard;
+    if ((!read && !paste) || attachmentPicker.current) return;
     attachmentPicker.current = true;
     setPickingAttachments(true);
     try {
-      const items: Attachment[] = await paste();
+      const {items, text}: {items: Attachment[]; text?: string} = read ? await read() : {items: await paste()};
+      if (text) setDraft(current => current + text);
       if (items.length) {
         setAttachments(current => [...new Map([...current, ...items].map(item => [item.path, item])).values()].slice(0, 6));
       }
@@ -1510,7 +1541,12 @@ function App() {
             onSetupDesktopControl={() => setupDesktopControl()}
             studioWorkspace={activeWorkspace}
             onChooseStudioWorkspace={() => { void pickWorkspace(); }}
-            onDesktopConfirm={description => approveDesktopSession(description)}
+            onDesktopConfirm={description => computerAccessMode === 'full-access'
+              ? Promise.resolve(true)
+              : approveDesktopSession(description)}
+            onDesktopActionConfirm={description => computerAccessMode === 'full-access'
+              ? Promise.resolve(true)
+              : requestConfirmation('Approve this desktop action?', description, 'Allow')}
             onOpenStudioChat={prompt => {
               setScreen('home'); setPanel('Chat'); setSelectedTask(null); setAttachments([]); setDraft(prompt);
               requestAnimationFrame(() => inputRef.current?.focus());
@@ -1937,6 +1973,7 @@ function Composer({ inputRef, width, height, starterPage, draft, setDraft, model
   const [inputHeight, setInputHeight] = useState(50);
   const [focused, setFocused] = useState(false);
   const p = usePalette();
+  useEffect(() => () => { NativeModules.OmiSecureStore?.setClipboardPasteTarget?.(false); }, []);
   const dense = width < 675;
   const maxMenuHeight = Math.max(110, Math.min(316, height - inputHeight - (starterPage ? 260 : 202)));
   const micPulse = useRef(new Animated.Value(1)).current;
@@ -1956,6 +1993,7 @@ function Composer({ inputRef, width, height, starterPage, draft, setDraft, model
   const access = ACCESS_OPTIONS.find(option => option.id === accessMode)!;
   const disabled = sendDisabled || pickingAttachments || (!draft.trim() && !attachments.length);
   const addActions = [
+    { label: 'Paste from clipboard', action: onPasteAttachments, disabled: pickingAttachments },
     { label: 'Files and folders', action: onAttach, disabled: attachments.length >= 6 || !NativeModules.OmiSecureStore?.selectAttachments },
     { label: 'Choose workspace', action: onChooseWorkspace },
   ];
@@ -2010,8 +2048,8 @@ function Composer({ inputRef, width, height, starterPage, draft, setDraft, model
         <PasteableTextInput
           ref={inputRef}
           value={draft}
-          onFocus={() => { setFocused(true); setMenu(null); }}
-          onBlur={() => setFocused(false)}
+          onFocus={() => { NativeModules.OmiSecureStore?.setClipboardPasteTarget?.(true); setFocused(true); setMenu(null); }}
+          onBlur={() => { NativeModules.OmiSecureStore?.setClipboardPasteTarget?.(false); setFocused(false); }}
           onChangeText={setDraft}
           placeholder={listening ? 'Listening…' : mode === 'Plan' ? 'What would you like to plan?' : mode === 'Code' ? 'Describe a change to your project…' : 'Ask Omi anything…'}
           selectionColor={p.accent}
@@ -2408,7 +2446,7 @@ function ImagesScreen({ provider, onConfigure, onApprove }: { provider?: Provide
   return <ScrollView style={styles.imagePage} contentContainerStyle={styles.libraryPage}><Text style={styles.pageTitle}>Images</Text><Text style={styles.pageSubtitle}>Create an image from a description.</Text><View style={styles.imageComposer}><TextInput value={prompt} onChangeText={setPrompt} multiline placeholder="Describe the image you want to create" placeholderTextColor={COLORS.muted} style={styles.imagePrompt} /><Pressable style={styles.primaryButton} disabled={busy} onPress={() => { void create(); }}><Text style={styles.primaryButtonText}>{busy ? 'Creating…' : 'Create image'}</Text></Pressable></View>{status ? <Text style={styles.providerNotice}>{status}</Text> : null}{image ? <Image source={{ uri: image }} style={styles.generatedImage} resizeMode="contain" /> : <View style={styles.imageEmpty}><View style={{marginBottom: 12}}><OmiIcon name="image" size={28} color={COLORS.accent}/></View><Text style={styles.cardTitle}>Generated images will appear here</Text><Text style={styles.cardBody}>Image generation is billed by the connected provider and may require separate API access.</Text><Pressable style={styles.secondaryButton} onPress={onConfigure}><Text style={styles.secondaryButtonText}>Configure images</Text></Pressable></View>}</ScrollView>;
 }
 
-function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot, miniSize, setMiniSize, selected, onSelect, compact, themeMode, onThemeMode, notifications, setNotifications, launchAtLogin, setLaunchAtLogin, osNotifications, setOsNotifications, listening, onToggleDictation, defaultMode, setDefaultMode, compactSidebar, setCompactSidebar, rememberPreferences, setRememberPreferences, customInstructions, setCustomInstructions, onPreference, onClearHistory, activeWorkspace, onPickWorkspace, workspaces, onChooseWorkspace, onRunReview, providers, defaultProviderId, onDefaultProvider, onSaveProvider, onRemoveProvider, history, archivedTasks, onRestoreArchived, onDeleteChat, canEditHistory, onImportHistory, computerAccessMode, onComputerAccessMode, preferredBrowser, onPreferredBrowser, collaborativeMode, onCollaborativeMode, onOpenComputerTarget, onApproveProviderAction, desktopControlEnabled, desktopRuntimeReady, desktopFlowReady, desktopEngine, onDesktopEngine, desktopRuntimeBusy, onDesktopControlEnabled, onSetupDesktopControl, studioWorkspace, onChooseStudioWorkspace, onDesktopConfirm, onOpenStudioChat }: {
+function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot, miniSize, setMiniSize, selected, onSelect, compact, themeMode, onThemeMode, notifications, setNotifications, launchAtLogin, setLaunchAtLogin, osNotifications, setOsNotifications, listening, onToggleDictation, defaultMode, setDefaultMode, compactSidebar, setCompactSidebar, rememberPreferences, setRememberPreferences, customInstructions, setCustomInstructions, onPreference, onClearHistory, activeWorkspace, onPickWorkspace, workspaces, onChooseWorkspace, onRunReview, providers, defaultProviderId, onDefaultProvider, onSaveProvider, onRemoveProvider, history, archivedTasks, onRestoreArchived, onDeleteChat, canEditHistory, onImportHistory, computerAccessMode, onComputerAccessMode, preferredBrowser, onPreferredBrowser, collaborativeMode, onCollaborativeMode, onOpenComputerTarget, onApproveProviderAction, desktopControlEnabled, desktopRuntimeReady, desktopFlowReady, desktopEngine, onDesktopEngine, desktopRuntimeBusy, onDesktopControlEnabled, onSetupDesktopControl, studioWorkspace, onChooseStudioWorkspace, onDesktopConfirm, onDesktopActionConfirm, onOpenStudioChat }: {
   miniVisible: boolean; setMiniVisible: (value: boolean) => void;
   miniMascot: Mascot; setMiniMascot: (value: Mascot) => void;
   miniSize: number; setMiniSize: (size: number) => void;
@@ -2445,6 +2483,7 @@ function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot
   studioWorkspace: string;
   onChooseStudioWorkspace: () => void;
   onDesktopConfirm: (description: string) => Promise<boolean>;
+  onDesktopActionConfirm: (description: string) => Promise<boolean>;
   onOpenStudioChat: (prompt: string) => void;
   preferredBrowser: BrowserPreference;
   onPreferredBrowser: (value: BrowserPreference) => void;
@@ -2631,11 +2670,13 @@ function SettingsScreen({ miniVisible, setMiniVisible, miniMascot, setMiniMascot
     {selected === 'Omi Studio' ? <StudioScreen
       workspace={studioWorkspace}
       providers={providers}
+      computerAccessMode={computerAccessMode}
       desktopEngine={desktopEngine}
       desktopEngineReady={desktopEngine === 'flow' ? desktopFlowReady : desktopRuntimeReady}
       onSetupDesktopControl={onSetupDesktopControl}
       onChooseWorkspace={onChooseStudioWorkspace}
       onOpenSkyConfirm={onDesktopConfirm}
+      onDesktopActionConfirm={onDesktopActionConfirm}
       onOpenChat={onOpenStudioChat}
     /> : <ScrollView ref={settingsScrollRef} style={styles.settingsScroll} contentContainerStyle={[styles.settingsContent, compact && styles.settingsContentCompact]} keyboardShouldPersistTaps="handled">
       <Text style={styles.settingsTitle}>{selected}</Text>

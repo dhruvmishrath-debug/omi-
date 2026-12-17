@@ -7,13 +7,14 @@ class OmiShortcuts: RCTEventEmitter {
   private var globalFnMonitor: Any?
   private var miniObserver: NSObjectProtocol?
   private var openSkyObserver: NSObjectProtocol?
+  private var clipboardObserver: NSObjectProtocol?
   private var fnHeld = false
   private var fnRecording = false
   private var fnTarget = "mini"
   private var fnStart: DispatchWorkItem?
 
   override static func requiresMainQueueSetup() -> Bool { true }
-  override func supportedEvents() -> [String]? { ["OmiShortcut", "OmiMiniCommand", "OmiOpenSkyEvent"] }
+  override func supportedEvents() -> [String]? { ["OmiShortcut", "OmiMiniCommand", "OmiOpenSkyEvent", "OmiClipboardPaste"] }
 
   override func startObserving() {
     guard monitor == nil else { return }
@@ -23,6 +24,9 @@ class OmiShortcuts: RCTEventEmitter {
     openSkyObserver = NotificationCenter.default.addObserver(forName: Notification.Name("OmiOpenSkyEvent"), object: nil, queue: .main) { [weak self] event in
       self?.sendEvent(withName: "OmiOpenSkyEvent", body: event.userInfo)
     }
+    clipboardObserver = NotificationCenter.default.addObserver(forName: Notification.Name("OmiClipboardPaste"), object: nil, queue: .main) { [weak self] event in
+      self?.sendEvent(withName: "OmiClipboardPaste", body: event.userInfo)
+    }
     globalFnMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
       DispatchQueue.main.async { self?.handleFunctionKey(event) }
     }
@@ -30,6 +34,10 @@ class OmiShortcuts: RCTEventEmitter {
       if event.type == .flagsChanged {
         MainActor.assumeIsolated { self?.handleFunctionKey(event) }
         return event
+      }
+      if event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
+        let consumed = MainActor.assumeIsolated { OmiSecureStore.consumeClipboardAttachmentPasteShortcut() }
+        if consumed { return nil }
       }
       // A shortcut chord inside Omi takes precedence over bare Fn dictation.
       MainActor.assumeIsolated {
@@ -53,6 +61,7 @@ class OmiShortcuts: RCTEventEmitter {
     if let globalFnMonitor { NSEvent.removeMonitor(globalFnMonitor); self.globalFnMonitor = nil }
     if let miniObserver { NotificationCenter.default.removeObserver(miniObserver); self.miniObserver = nil }
     if let openSkyObserver { NotificationCenter.default.removeObserver(openSkyObserver); self.openSkyObserver = nil }
+    if let clipboardObserver { NotificationCenter.default.removeObserver(clipboardObserver); self.clipboardObserver = nil }
     DispatchQueue.main.async {
       self.endFunctionKeyHold()
       OmiMiniStore.shared.state = OmiMiniState()

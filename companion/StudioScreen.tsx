@@ -14,9 +14,10 @@ const starters = [
 ];
 const slots = ['10:00 AM', '11:30 AM', '1:00 PM', '2:30 PM', '4:00 PM'];
 
-export function StudioScreen({workspace, providers, desktopEngine = 'omi', desktopEngineReady = false, onSetupDesktopControl = async () => false, onChooseWorkspace, onOpenChat, onOpenSkyConfirm}: {
-  workspace: string; providers: ProviderConfig[]; desktopEngine?: 'omi' | 'flow'; desktopEngineReady?: boolean; onSetupDesktopControl?: () => Promise<boolean>; onChooseWorkspace: () => void; onOpenChat: (prompt: string) => void;
+export function StudioScreen({workspace, providers, computerAccessMode = 'ask-sensitive', desktopEngine = 'omi', desktopEngineReady = false, onSetupDesktopControl = async () => false, onChooseWorkspace, onOpenChat, onOpenSkyConfirm, onDesktopActionConfirm = async () => false}: {
+  workspace: string; providers: ProviderConfig[]; computerAccessMode?: 'ask-every-time' | 'ask-sensitive' | 'full-access'; desktopEngine?: 'omi' | 'flow'; desktopEngineReady?: boolean; onSetupDesktopControl?: () => Promise<boolean>; onChooseWorkspace: () => void; onOpenChat: (prompt: string) => void;
   onOpenSkyConfirm: (description: string) => Promise<boolean>;
+  onDesktopActionConfirm?: (description: string) => Promise<boolean>;
 }) {
   const p = usePalette();
   const [tool, setTool] = useState<Tool>('worlds');
@@ -63,7 +64,7 @@ export function StudioScreen({workspace, providers, desktopEngine = 'omi', deskt
     const subscription = emitter?.addListener('OmiOpenSkyEvent', (event: {type?: string; text?: string; answer?: string}) => {
       if (event.type === 'confirm') {
         setOpenSkyStatus('Waiting for your approval…');
-        void onOpenSkyConfirm(event.text ?? 'Allow this desktop action?').then(allowed =>
+        void onDesktopActionConfirm(event.text ?? 'Allow this desktop action?').then(allowed =>
           NativeModules.OmiSecureStore?.respondOpenSkyConfirmation?.(allowed),
         );
       } else if (event.type === 'finished') {
@@ -78,7 +79,7 @@ export function StudioScreen({workspace, providers, desktopEngine = 'omi', deskt
       }
     });
     return () => subscription?.remove();
-  }, [onOpenSkyConfirm]);
+  }, [onDesktopActionConfirm]);
   const generateScene = async (direction = '') => {
     setStoryBusy(true);
     setStoryError('');
@@ -196,7 +197,7 @@ export function StudioScreen({workspace, providers, desktopEngine = 'omi', deskt
 
     {tool === 'live' && <View style={[s.card, {backgroundColor: p.panel, borderColor: p.line}]}>
       <Text style={[s.heading, {color: p.text}]}>Live Desk</Text>
-      <Text style={[s.copy, {color: p.muted}]}>Omi can use a local vision model to view this screen and operate the mouse or keyboard. Screenshots and task text stay on this Mac. Approval lasts for this Omi session; sensitive actions still pause for your approval. You can send follow-up instructions while Omi works. Microphone and always-on listening stay off.</Text>
+      <Text style={[s.copy, {color: p.muted}]}>Omi can use a local vision model to view this screen and operate the mouse or keyboard. Screenshots and task text stay on this Mac. {computerAccessMode === 'full-access' ? 'Full access runs actions without Omi approval prompts; macOS permissions still apply.' : 'Actions follow the approval setting in chat; sensitive actions pause for review.'} You can send follow-up instructions while Omi works. Microphone and always-on listening stay off.</Text>
       <View style={[s.scene, {backgroundColor: p.elevated, borderColor: p.outline}]}><Text style={{fontSize: 28, marginBottom: 10}}>◉</Text><Text style={[s.subhead, {color: p.text}]}>Local screen session</Text><Text style={[s.copy, {color: p.muted}]}>{openSkyProvider ? 'Ready to use your local vision model.' : 'Choose a local vision model in Settings → Models.'} macOS may ask for Screen Recording, Accessibility, and Input Monitoring access.</Text></View>
       <Field label="What should Omi help with?" value={livePrompt} onChangeText={setLivePrompt} placeholder="Describe the task…" multiline />
       {!openSkyReady ? <Primary label={openSkyBusy ? 'Setting up…' : 'Set up desktop control'} disabled={openSkyBusy} onPress={() => {
@@ -206,10 +207,10 @@ export function StudioScreen({workspace, providers, desktopEngine = 'omi', deskt
         <Primary label={openSkyBusy ? 'Omi is working…' : 'Start local desktop task'} disabled={openSkyBusy || !livePrompt.trim() || !openSkyProvider} onPress={() => {
           if (!openSkyProvider) return;
           const selectedLocalModel = openSkyProvider;
-          void onOpenSkyConfirm('Omi will capture the screen and control the mouse/keyboard for this task. Screen images and task text go only to your local model server. Sensitive actions will ask before running.').then(async allowed => {
+          void onOpenSkyConfirm('Omi will capture the screen and control the mouse/keyboard for this task. Screen images and task text go only to your local model server.').then(async allowed => {
             if (!allowed) return;
             setOpenSkyBusy(true); setOpenSkyError(''); setOpenSkyAnswer(''); setOpenSkySteps([]); setOpenSkyStatus('Omi is starting…');
-            try { await NativeModules.OmiSecureStore?.startOpenSkyTask?.(livePrompt.trim(), selectedLocalModel.baseUrl, selectedLocalModel.model, desktopEngine); }
+            try { await NativeModules.OmiSecureStore?.startOpenSkyTask?.(livePrompt.trim(), selectedLocalModel.baseUrl, selectedLocalModel.model, desktopEngine, computerAccessMode); }
             catch (error) { setOpenSkyBusy(false); setOpenSkyError(error instanceof Error ? error.message : 'Could not start desktop control.'); }
           });
         }} />

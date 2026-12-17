@@ -1,5 +1,6 @@
 const { getDefaultConfig, mergeConfig } = require('@react-native/metro-config');
 const path = require('path');
+const fs = require('fs');
 
 /**
  * Metro configuration
@@ -8,12 +9,17 @@ const path = require('path');
  * @type {import('@react-native/metro-config').MetroConfig}
  */
 const defaultConfig = getDefaultConfig(__dirname);
-const macOSReactNativePath = path.resolve(
+const linkedMacOSReactNativePath = path.resolve(
   __dirname,
   'node_modules/react-native-macos',
 );
+// Some Omi checkouts reuse a shared node_modules folder through symlinks.
+// Metro resolves the symlinked package only when its real node_modules root is
+// part of the file map.
+const macOSReactNativePath = fs.realpathSync(linkedMacOSReactNativePath);
 
 const config = {
+  watchFolders: [path.dirname(macOSReactNativePath)],
   resolver: {
     platforms: [...defaultConfig.resolver.platforms, 'macos'],
     resolveRequest(context, moduleName, platform) {

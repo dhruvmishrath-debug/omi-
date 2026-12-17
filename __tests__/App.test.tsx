@@ -156,7 +156,7 @@ test('desktop control keeps a task active, accepts steering, saves its result, a
     expect(startOpenSkyTask).not.toHaveBeenCalled();
     expect(app.root.findAll(node => node.props.children === 'Allow for this session').length).toBeGreaterThan(0);
     await press(app, 'Allow permission');
-    expect(startOpenSkyTask).toHaveBeenCalledWith('Open Calculator and add 2 + 2', 'http://127.0.0.1:11434', 'qwen3.5:0.8b', 'omi');
+    expect(startOpenSkyTask).toHaveBeenCalledWith('Open Calculator and add 2 + 2', 'http://127.0.0.1:11434', 'qwen3.5:0.8b', 'omi', 'ask-every-time');
     expect(app.root.findAll(node => node.props.accessibilityLabel === 'Stop response').length).toBeGreaterThan(0);
 
     await draft(app, 'Use the result shown in the calculator');
@@ -199,7 +199,40 @@ test('uses the saved Omi Flow desktop engine when that local engine is ready', a
     await draft(app, 'Open Calculator');
     await press(app, 'Send message');
     await press(app, 'Allow permission');
-    expect(startOpenSkyTask).toHaveBeenCalledWith('Open Calculator', 'http://127.0.0.1:11434', 'qwen3.5:0.8b', 'flow');
+    expect(startOpenSkyTask).toHaveBeenCalledWith('Open Calculator', 'http://127.0.0.1:11434', 'qwen3.5:0.8b', 'flow', 'ask-every-time');
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previousStore;
+    NativeModules.OmiShortcuts = previousShortcuts;
+  }
+});
+
+test('saved Full access skips repeated desktop approvals and is passed to the local runner', async () => {
+  const previousStore = NativeModules.OmiSecureStore;
+  const previousShortcuts = NativeModules.OmiShortcuts;
+  const startOpenSkyTask = jest.fn(async () => true);
+  const respondOpenSkyConfirmation = jest.fn(async () => true);
+  NativeModules.OmiSecureStore = {
+    getPreference: jest.fn(async key => key === 'desktopControlEnabled' ? 'true' : key === 'computerAccessMode' ? 'full-access' : null),
+    openSkyRuntimeStatus: jest.fn(async () => true),
+    startOpenSkyTask,
+    respondOpenSkyConfirmation,
+    stopOpenSkyTask: jest.fn(async () => true),
+  };
+  NativeModules.OmiShortcuts = { addListener: jest.fn(), removeListeners: jest.fn() };
+  jest.mocked(loadProviders).mockResolvedValueOnce([
+    { ...provider, kind: 'Ollama', model: 'qwen3.5:0.8b', baseUrl: 'http://127.0.0.1:11434' },
+  ]);
+  const app = await mount();
+  try {
+    await draft(app, 'Open Calculator and add 2 plus 2');
+    await press(app, 'Send message');
+    expect(startOpenSkyTask).toHaveBeenCalledWith('Open Calculator and add 2 plus 2', 'http://127.0.0.1:11434', 'qwen3.5:0.8b', 'omi', 'full-access');
+    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Allow permission')).toHaveLength(0);
+
+    await act(async () => { DeviceEventEmitter.emit('OmiOpenSkyEvent', { type: 'confirm', text: 'Click Send' }); });
+    expect(respondOpenSkyConfirmation).toHaveBeenCalledWith(true);
+    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Allow permission')).toHaveLength(0);
   } finally {
     await act(async () => app.unmount());
     NativeModules.OmiSecureStore = previousStore;

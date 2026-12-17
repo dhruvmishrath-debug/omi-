@@ -5,6 +5,7 @@ import AppKit
 import ServiceManagement
 import UserNotifications
 import ApplicationServices
+import CoreGraphics
 import PDFKit
 import UniformTypeIdentifiers
 import ImageIO
@@ -26,6 +27,7 @@ class OmiSecureStore: NSObject {
   private static let openSkyLock = NSLock()
   private static var openSkyProcess: Process?
   private static var openSkyInput: FileHandle?
+  private static var clipboardPasteTargetEnabled = false
 
   private static func launchCodingProcess(_ process: Process) throws {
     codingProcessLock.lock()
@@ -54,6 +56,267 @@ class OmiSecureStore: NSObject {
     }
   }
 
+  static func setClipboardPasteTargetEnabled(_ enabled: Bool) {
+    clipboardPasteTargetEnabled = enabled
+  }
+
+  // Only handle paste in the active main chat editor.
+  static func consumeClipboardAttachmentPasteShortcut() -> Bool {
+    guard clipboardPasteTargetEnabled, let window = NSApp.keyWindow, !(window is NSPanel),
+          let editor = window.firstResponder as? NSTextView, editor.isEditable else { return false }
+    do {
+      let board = NSPasteboard.general
+      let items = try pasteboardAttachments(board)
+      if items.isEmpty {
+        guard let text = board.string(forType: .string), !text.isEmpty else { return false }
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        return true
+      }
+      NotificationCenter.default.post(
+        name: Notification.Name("OmiClipboardPaste"),
+        object: nil,
+        userInfo: ["items": items.map(\.bridgeValue)]
+      )
+      return true
+    } catch {
+      NotificationCenter.default.post(name: Notification.Name("OmiClipboardPaste"), object: nil, userInfo: ["error": error.localizedDescription])
+      return true
+    }
+  }
+
+  private static func pasteboardAttachments(_ pasteboard: NSPasteboard) throws -> [OmiAttachment] {
+    let readURLs = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL])?.map { $0 as URL } ?? []
+    let propertyURLs = (pasteboard.propertyList(forType: .fileURL) as? [String])?.compactMap(URL.init(string:)) ?? []
+    let filenameURLs = (pasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String])?.map { URL(fileURLWithPath: $0) } ?? []
+    var seen = Set<String>()
+    let urls = (readURLs + propertyURLs + filenameURLs).filter {
+      $0.isFileURL && seen.insert($0.standardizedFileURL.path).inserted && FileManager.default.fileExists(atPath: $0.path)
+    }
+    if !urls.isEmpty { return Array(urls.prefix(6)).map(OmiAttachment.describe) }
+
+    var pastedImage: NSImage?
+    let imageTypes = (pasteboard.types ?? []).filter { UTType($0.rawValue)?.conforms(to: .image) == true }
+    for type in imageTypes {
+      if let data = pasteboard.data(forType: type), let image = NSImage(data: data) {
+        pastedImage = image
+        break
+      }
+    }
+    if pastedImage == nil && pasteboard.string(forType: .string) == nil {
+      pastedImage = (pasteboard.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage])?.first
+    }
+    guard let image = pastedImage,
+          let tiff = image.tiffRepresentation,
+          let bitmap = NSBitmapImageRep(data: tiff),
+          let png = bitmap.representation(using: .png, properties: [:]) else { return [] }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("OmiPastedAttachments", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let url = directory.appendingPathComponent("image-\(UUID().uuidString).png")
+    try png.write(to: url, options: .atomic)
+    return [OmiAttachment.describe(url)]
+  }
+
+  /// Execute desktop input in Omi's own permissioned process. The bundled
+  /// Python environment is only the planner; macOS treats it as a different
+  /// TCC client and does not inherit Omi's Accessibility grant.
+  private static func handleOpenSkyOutput(_ event: [String: Any], process: Process) {
+    guard event["type"] as? String == "native_action" else {
+      openSkyEvent(event)
+      return
+    }
+    let response = DispatchQueue.main.sync { performOpenSkyAction(event) }
+    openSkyLock.lock()
+    defer { openSkyLock.unlock() }
+    guard openSkyProcess === process, process.isRunning, let openSkyInput,
+          let data = try? JSONSerialization.data(withJSONObject: response) else { return }
+    try? openSkyInput.write(contentsOf: data + Data([0x0A]))
+  }
+
+  private static func performOpenSkyAction(_ event: [String: Any]) -> [String: Any] {
+    let identifier = event["id"] ?? NSNull()
+    func result(_ value: String) -> [String: Any] { ["type": "native_result", "id": identifier, "ok": true, "result": value] }
+    func failure(_ message: String) -> [String: Any] { ["type": "native_result", "id": identifier, "ok": false, "error": message] }
+    guard let action = event["action"] as? String, let args = event["args"] as? [String: Any] else {
+      return failure("Omi received an invalid desktop action.")
+    }
+    if action == "frontmost" {
+      let app = NSWorkspace.shared.frontmostApplication
+      return ["type": "native_result", "id": identifier, "ok": true, "result": app?.localizedName ?? "", "pid": app?.processIdentifier ?? -1]
+    }
+    if action == "cursor" {
+      guard let cursor = CGEvent(source: nil)?.location else { return failure("Omi could not read the pointer position.") }
+      return ["type": "native_result", "id": identifier, "ok": true, "result": "cursor", "x": cursor.x, "y": cursor.y]
+    }
+    guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
+      return failure("Allow Omi under System Settings → Privacy & Security → Accessibility, then restart Omi once.")
+    }
+    guard let frontmost = NSWorkspace.shared.frontmostApplication,
+          frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+          frontmost.bundleIdentifier != Bundle.main.bundleIdentifier else {
+      return failure("Open the target app first. Omi will not type or click inside its own chat window.")
+    }
+    let pid = frontmost.processIdentifier
+    if let expected = args["targetPID"] as? NSNumber, expected.int32Value != pid {
+      return failure("The active app changed. Omi stopped the search.")
+    }
+    func point() -> CGPoint? {
+      guard let x = (args["x"] as? NSNumber)?.doubleValue,
+            let y = (args["y"] as? NSNumber)?.doubleValue,
+            x.isFinite, y.isFinite, abs(x) < 100_000, abs(y) < 100_000 else { return nil }
+      return CGPoint(x: x, y: y)
+    }
+    func postMouse(_ type: CGEventType, at location: CGPoint, button: CGMouseButton = .left, flags: CGEventFlags = []) -> Bool {
+      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: button) else { return false }
+      // Post at the HID tap so the normal macOS cursor visibly follows Omi's
+      // action, just as it does for a real mouse.
+      event.flags = flags
+      event.post(tap: .cghidEventTap)
+      return true
+    }
+    func keyCode(_ raw: String) -> CGKeyCode? {
+      let key = raw.lowercased().replacingOccurrences(of: " ", with: "")
+      let codes: [String: CGKeyCode] = [
+        "a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,
+        "q":12,"w":13,"e":14,"r":15,"y":16,"t":17,"1":18,"2":19,"3":20,"4":21,"6":22,"5":23,
+        "=":24,"9":25,"7":26,"-":27,"8":28,"0":29,"]":30,"o":31,"u":32,"[":33,"i":34,"p":35,
+        "enter":36,"return":36,"l":37,"j":38,"'":39,"k":40,";":41,"\\":42,",":43,"/":44,
+        "n":45,"m":46,".":47,"tab":48,"space":49,"`":50,"delete":51,"backspace":51,"esc":53,"escape":53,
+        "command":55,"cmd":55,"shift":56,"capslock":57,"option":58,"alt":58,"ctrl":59,"control":59,
+        "right":124,"left":123,"down":125,"up":126,"home":115,"end":119,"pageup":116,"pagedown":121,
+        "forwarddelete":117,"f1":122,"f2":120,"f3":99,"f4":118,"f5":96,"f6":97,"f7":98,"f8":100,"f9":101,"f10":109,"f11":103,"f12":111
+      ]
+      return codes[key]
+    }
+    func modifierFlags(_ keys: [String]) -> CGEventFlags {
+      var flags: CGEventFlags = []
+      for key in keys.map({ $0.lowercased() }) {
+        switch key {
+        case "command", "cmd", "mod", "primary": flags.insert(.maskCommand)
+        case "shift": flags.insert(.maskShift)
+        case "option", "alt": flags.insert(.maskAlternate)
+        case "control", "ctrl": flags.insert(.maskControl)
+        default: break
+        }
+      }
+      return flags
+    }
+    func postKey(_ code: CGKeyCode, down: Bool, flags: CGEventFlags) -> Bool {
+      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+            let key = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return false }
+      key.flags = flags
+      key.post(tap: .cghidEventTap)
+      return true
+    }
+    switch action {
+    case "move", "click", "double_click", "right_click":
+      guard let location = point() else { return failure("The pointer coordinates were invalid.") }
+      guard postMouse(.mouseMoved, at: location) else { return failure("The target app changed before Omi moved the cursor.") }
+      if action != "move" {
+        let button: CGMouseButton = action == "right_click" ? .right : .left
+        let downType: CGEventType = button == .right ? .rightMouseDown : .leftMouseDown
+        let upType: CGEventType = button == .right ? .rightMouseUp : .leftMouseUp
+        let count = min(max((args["clicks"] as? NSNumber)?.intValue ?? (action == "double_click" ? 2 : 1), 1), 3)
+        for _ in 1...count {
+          guard postMouse(downType, at: location, button: button), postMouse(upType, at: location, button: button) else {
+            return failure("The target app changed before Omi completed the click.")
+          }
+          Thread.sleep(forTimeInterval: 0.06)
+        }
+      }
+      return result(action == "move" ? "Moved the visible cursor." : "Clicked the target app.")
+    case "drag":
+      guard let start = point(), let endX = (args["x2"] as? NSNumber)?.doubleValue,
+            let endY = (args["y2"] as? NSNumber)?.doubleValue, endX.isFinite, endY.isFinite else {
+        return failure("The drag coordinates were invalid.")
+      }
+      let end = CGPoint(x: endX, y: endY)
+      guard postMouse(.mouseMoved, at: start), postMouse(.leftMouseDown, at: start) else { return failure("The target app changed before Omi started dragging.") }
+      for step in 1...12 {
+        let t = CGFloat(step) / 12
+        let next = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+        guard postMouse(.leftMouseDragged, at: next) else { return failure("The target app changed during the drag.") }
+        Thread.sleep(forTimeInterval: 0.012)
+      }
+      guard postMouse(.leftMouseUp, at: end) else { return failure("Omi could not release the mouse button.") }
+      return result("Dragged across the target app.")
+    case "scroll":
+      guard let location = point(), let amount = (args["amount"] as? NSNumber)?.intValue,
+            let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(max(-100, min(100, amount))), wheel2: 0, wheel3: 0),
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return failure("Omi could not scroll the target app.") }
+      event.location = location
+      event.post(tap: .cghidEventTap)
+      return result("Scrolled the target app.")
+    case "type_text":
+      guard let text = args["text"] as? String, text.utf16.count <= 10_000 else { return failure("The text was invalid or too long.") }
+      let units = Array(text.utf16)
+      for start in stride(from: 0, to: units.count, by: 20) {
+        let chunk = Array(units[start..<min(start + 20, units.count)])
+        var delivered = true
+        chunk.withUnsafeBufferPointer { buffer in
+          for down in [true, false] {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { delivered = false; return }
+            key.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
+            key.post(tap: .cghidEventTap)
+          }
+        }
+        guard delivered else { return failure("The target app changed while Omi was typing.") }
+      }
+      return result("Typed text into the focused field.")
+    case "press":
+      guard let keys = args["keys"] as? [String], !keys.isEmpty,
+            let mainKey = keys.last(where: { !["command", "cmd", "mod", "primary", "shift", "option", "alt", "control", "ctrl"].contains($0.lowercased()) }),
+            let code = keyCode(mainKey) else { return failure("Omi does not recognize that keyboard shortcut.") }
+      let flags = modifierFlags(keys)
+      guard postKey(code, down: true, flags: flags), postKey(code, down: false, flags: flags) else { return failure("The target app changed before Omi pressed the key.") }
+      return result("Pressed the key in the target app.")
+    case "post_event":
+      guard let kind = args["kind"] as? String else { return failure("The native input event was invalid.") }
+      let flags = CGEventFlags(rawValue: UInt64((args["flags"] as? NSNumber)?.intValue ?? 0))
+      if kind == "unicode", let text = args["text"] as? String {
+        return performOpenSkyAction(["id": identifier, "action": "type_text", "args": ["text": text]])
+      }
+      if kind == "key_down" || kind == "key_up" {
+        let rawCode = (args["keycode"] as? NSNumber)?.intValue
+        guard let code = rawCode.flatMap({ (0...255).contains($0) ? CGKeyCode($0) : nil })
+                ?? (args["key"] as? String).flatMap(keyCode),
+              postKey(code, down: kind == "key_down", flags: flags) else {
+          return failure("The keyboard event could not be delivered to the target app.")
+        }
+        return result("Delivered a keyboard event to the target app.")
+      }
+      if ["mouse_move", "mouse_down", "mouse_up", "mouse_drag"].contains(kind) {
+        let location = point() ?? (CGEvent(source: nil)?.location ?? .zero)
+        let rawButton = args["button"] as? String ?? "left"
+        let button: CGMouseButton = rawButton == "right" ? .right : rawButton == "middle" ? .center : .left
+        let type: CGEventType
+        switch kind {
+        case "mouse_move": type = .mouseMoved
+        case "mouse_down": type = button == .right ? .rightMouseDown : button == .center ? .otherMouseDown : .leftMouseDown
+        case "mouse_up": type = button == .right ? .rightMouseUp : button == .center ? .otherMouseUp : .leftMouseUp
+        default: type = button == .right ? .rightMouseDragged : button == .center ? .otherMouseDragged : .leftMouseDragged
+        }
+        guard postMouse(type, at: location, button: button, flags: flags) else { return failure("The target app changed before the mouse event.") }
+        return result("Delivered a visible mouse event to the target app.")
+      }
+      if kind == "scroll" {
+        guard let location = point(),
+              let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
+                                   wheel1: Int32((args["dy"] as? NSNumber)?.intValue ?? 0),
+                                   wheel2: Int32((args["dx"] as? NSNumber)?.intValue ?? 0), wheel3: 0),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return failure("Omi could not scroll the target app.") }
+        scroll.location = location
+        scroll.flags = flags
+        scroll.post(tap: .cghidEventTap)
+        return result("Scrolled the target app.")
+      }
+      return failure("Omi does not support this input event: \(kind).")
+    default:
+      return failure("Omi does not support the requested native action: \(action).")
+    }
+  }
+
   private static func openSkyRuntimeDirectory() -> URL {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     return base.appendingPathComponent("Omi/OpenSky", isDirectory: true)
@@ -79,8 +342,13 @@ class OmiSecureStore: NSObject {
 
   private static func freefallRootDirectory() -> URL? {
     if let resources = Bundle.main.resourceURL {
-      let bundled = resources.appendingPathComponent("freefall-root", isDirectory: true)
-      if FileManager.default.fileExists(atPath: bundled.appendingPathComponent("src/freefall/__init__.py").path) { return bundled }
+      // Xcode copies folder references using the source folder's basename, so
+      // the built app may contain Resources/freefall rather than
+      // Resources/freefall-root. Accept both layouts used by local builds.
+      for name in ["freefall-root", "freefall"] {
+        let bundled = resources.appendingPathComponent(name, isDirectory: true)
+        if FileManager.default.fileExists(atPath: bundled.appendingPathComponent("src/freefall/__init__.py").path) { return bundled }
+      }
     }
     let candidates = [
       URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("vendor/freefall", isDirectory: true),
@@ -175,8 +443,8 @@ class OmiSecureStore: NSObject {
     resolve(ready)
   }
 
-  @objc(startOpenSkyTask:baseUrl:model:engine:resolver:rejecter:)
-  func startOpenSkyTask(_ prompt: String, baseUrl: String, model: String, engine: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+  @objc(startOpenSkyTask:baseUrl:model:engine:accessMode:resolver:rejecter:)
+  func startOpenSkyTask(_ prompt: String, baseUrl: String, model: String, engine: String, accessMode: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     let host = URLComponents(string: baseUrl)?.host?.lowercased() ?? ""
     guard host == "127.0.0.1" || host == "localhost" || host == "::1" else {
       reject("opensky_local_only", "Omi desktop control currently uses local models only, so screen data cannot be sent to a cloud provider.", nil)
@@ -230,7 +498,8 @@ class OmiSecureStore: NSObject {
       Self.openSkyProcess = process
       Self.openSkyInput = input.fileHandleForWriting
       Self.openSkyLock.unlock()
-      let configuration = try JSONSerialization.data(withJSONObject: ["prompt": prompt, "base_url": baseUrl, "model": model, "engine": normalizedEngine])
+      let normalizedAccessMode = ["ask-every-time", "ask-sensitive", "full-access"].contains(accessMode) ? accessMode : "ask-sensitive"
+      let configuration = try JSONSerialization.data(withJSONObject: ["prompt": prompt, "base_url": baseUrl, "model": model, "engine": normalizedEngine, "access_mode": normalizedAccessMode])
       try input.fileHandleForWriting.write(contentsOf: configuration + Data([0x0A]))
       resolve(true)
       DispatchQueue.global(qos: .userInitiated).async {
@@ -244,10 +513,10 @@ class OmiSecureStore: NSObject {
             let line = buffer.prefix(upTo: newline)
             buffer.removeSubrange(...newline)
             guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
-            Self.openSkyEvent(event)
+            Self.handleOpenSkyOutput(event, process: process)
           }
         }
-        if !buffer.isEmpty, let event = try? JSONSerialization.jsonObject(with: buffer) as? [String: Any] { Self.openSkyEvent(event) }
+        if !buffer.isEmpty, let event = try? JSONSerialization.jsonObject(with: buffer) as? [String: Any] { Self.handleOpenSkyOutput(event, process: process) }
         process.waitUntilExit()
         Self.openSkyLock.lock()
         if Self.openSkyProcess === process { Self.openSkyProcess = nil; Self.openSkyInput = nil }
@@ -954,33 +1223,28 @@ class OmiSecureStore: NSObject {
   @objc(pasteAttachments:rejecter:)
   func pasteAttachments(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
-      let pasteboard = NSPasteboard.general
-      var urls = (pasteboard.propertyList(forType: .fileURL) as? [String])?.compactMap(URL.init(string:)) ?? []
-      if urls.isEmpty, let fileNames = pasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String] {
-        urls = fileNames.map { URL(fileURLWithPath: $0) }
-      }
+      do { resolve(try Self.pasteboardAttachments(.general).map(\.bridgeValue)) }
+      catch { reject("attachment_paste", "Could not read the pasted image, file, or folder. \(error.localizedDescription)", error) }
+    }
+  }
 
-      if urls.isEmpty,
-         let imageType = pasteboard.availableType(from: [.png, .tiff]),
-         let data = pasteboard.data(forType: imageType),
-         let image = NSImage(data: data),
-         let tiff = image.tiffRepresentation,
-         let bitmap = NSBitmapImageRep(data: tiff),
-         let png = bitmap.representation(using: .png, properties: [:]) {
-        do {
-          let directory = FileManager.default.temporaryDirectory.appendingPathComponent("OmiPastedAttachments", isDirectory: true)
-          try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-          let url = directory.appendingPathComponent("image-\(UUID().uuidString).png")
-          try png.write(to: url, options: .atomic)
-          urls = [url]
-        } catch {
-          reject("attachment_paste", "Could not save the pasted image.", error)
-          return
-        }
-      }
+  @objc(readClipboard:rejecter:)
+  func readClipboard(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      do {
+        let pasteboard = NSPasteboard.general
+        let items = try Self.pasteboardAttachments(pasteboard)
+        let text = items.isEmpty ? pasteboard.string(forType: .string) : nil
+        resolve(["items": items.map(\.bridgeValue), "text": text as Any? ?? NSNull()])
+      } catch { reject("clipboard_read", "Could not read the clipboard. \(error.localizedDescription)", error) }
+    }
+  }
 
-      let items = urls.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(6).map(OmiAttachment.describe)
-      resolve(items.map(\.bridgeValue))
+  @objc(setClipboardPasteTarget:resolver:rejecter:)
+  func setClipboardPasteTarget(_ enabled: Bool, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      Self.setClipboardPasteTargetEnabled(enabled)
+      resolve(true)
     }
   }
 

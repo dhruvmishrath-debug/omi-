@@ -152,7 +152,17 @@ class Executor:
             os.startfile(target)  # type: ignore[attr-defined]
         elif sys.platform == "darwin":
             args = ["open", target] if os.path.exists(target) else ["open", "-a", target]
-            subprocess.Popen(args)
+            # ``open`` activates a named app (including when it's already
+            # running). Wait for LaunchServices to accept the request and
+            # surface actionable errors instead of telling the agent an app
+            # opened when macOS actually rejected the name/path.
+            try:
+                subprocess.run(args, check=True, timeout=20, capture_output=True, text=True)
+            except subprocess.CalledProcessError as error:
+                detail = (error.stderr or error.stdout or "").strip()
+                raise RuntimeError(detail or f"macOS could not open {target!r}.") from error
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError(f"macOS took too long to open {target!r}.") from error
         else:
             subprocess.Popen(["xdg-open", target])
 
