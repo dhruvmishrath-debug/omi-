@@ -204,6 +204,9 @@ class OmiSecureStore: NSObject {
             x.isFinite, y.isFinite, abs(x) < 100_000, abs(y) < 100_000 else { return nil }
       return CGPoint(x: x, y: y)
     }
+    func pointerFrame(_ point: CGPoint, pulse: Bool = false) {
+      NotificationCenter.default.post(name: Notification.Name("OmiPointerFrame"), object: NSValue(point: point), userInfo: ["pulse": pulse])
+    }
     func postMouse(_ type: CGEventType, at location: CGPoint, button: CGMouseButton = .left, flags: CGEventFlags = []) -> Bool {
       guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
             let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: button) else { return false }
@@ -212,6 +215,9 @@ class OmiSecureStore: NSObject {
       if type == .mouseMoved && CGWarpMouseCursorPosition(location) != .success { return false }
       event.flags = flags
       event.post(tap: .cghidEventTap)
+      if type != .leftMouseUp && type != .rightMouseUp && type != .otherMouseUp {
+        pointerFrame(location, pulse: type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown)
+      }
       return true
     }
     func keyCode(_ raw: String) -> CGKeyCode? {
@@ -309,6 +315,7 @@ class OmiSecureStore: NSObject {
       guard let location = point(), let amount = (args["amount"] as? NSNumber)?.intValue,
             let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(max(-100, min(100, amount))), wheel2: 0, wheel3: 0),
             NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return failure("Omi could not scroll the target app.") }
+      pointerFrame(location, pulse: true)
       event.location = location
       event.post(tap: .cghidEventTap)
       return result("Scrolled the target app.")
@@ -371,6 +378,7 @@ class OmiSecureStore: NSObject {
                                    wheel1: Int32((args["dy"] as? NSNumber)?.intValue ?? 0),
                                    wheel2: Int32((args["dx"] as? NSNumber)?.intValue ?? 0), wheel3: 0),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return failure("Omi could not scroll the target app.") }
+        pointerFrame(location, pulse: true)
         scroll.location = location
         scroll.flags = flags
         scroll.post(tap: .cghidEventTap)
@@ -562,10 +570,11 @@ class OmiSecureStore: NSObject {
       try process.run()
       Self.openSkyProcess = process
       Self.openSkyInput = input.fileHandleForWriting
-      Self.openSkyLock.unlock()
       let normalizedAccessMode = ["ask-every-time", "ask-sensitive", "full-access"].contains(accessMode) ? accessMode : "ask-sensitive"
       let configuration = try JSONSerialization.data(withJSONObject: ["prompt": prompt, "base_url": baseUrl, "model": model, "engine": normalizedEngine, "access_mode": normalizedAccessMode])
       try input.fileHandleForWriting.write(contentsOf: configuration + Data([0x0A]))
+      Self.openSkyEvent(["type": "pointerStart"])
+      Self.openSkyLock.unlock()
       resolve(true)
       DispatchQueue.global(qos: .userInitiated).async {
         let handle = output.fileHandleForReading
@@ -584,10 +593,15 @@ class OmiSecureStore: NSObject {
         if !buffer.isEmpty, let event = try? JSONSerialization.jsonObject(with: buffer) as? [String: Any] { Self.handleOpenSkyOutput(event, process: process) }
         process.waitUntilExit()
         Self.openSkyLock.lock()
-        if Self.openSkyProcess === process { Self.openSkyProcess = nil; Self.openSkyInput = nil }
+        if Self.openSkyProcess === process {
+          Self.openSkyProcess = nil
+          Self.openSkyInput = nil
+          Self.openSkyEvent(["type": "pointerEnd"])
+        }
         Self.openSkyLock.unlock()
       }
     } catch {
+      if process.isRunning { process.terminate() }
       Self.openSkyProcess = nil
       Self.openSkyInput = nil
       Self.openSkyLock.unlock()

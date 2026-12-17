@@ -31,6 +31,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   var reactNativeFactory: RCTReactNativeFactory!
   private var miniPanel: NSPanel?
   private var openSkyPanel: NSPanel?
+  private var pointerRevision = 0
+  private var desktopRunning = false
   private let openSkyPointer = OmiOpenSkyPointerState()
   private var openSkyObserver: NSObjectProtocol?
   private var activationObservers: [NSObjectProtocol] = []
@@ -49,6 +51,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let center = NotificationCenter.default
+    activationObservers.append(center.addObserver(forName: Notification.Name("OmiPointerFrame"), object: nil, queue: .main) { [weak self] note in
+      guard let self, self.desktopRunning, let location = note.object as? NSValue else { return }
+      self.drawPointer(location.pointValue, pulse: note.userInfo?["pulse"] as? Bool == true)
+    })
     openSkyObserver = center.addObserver(forName: Notification.Name("OmiOpenSkyEvent"), object: nil, queue: .main) { [weak self] note in
       self?.handleOpenSkyEvent(note.userInfo ?? [:])
     }
@@ -86,33 +92,40 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     })
   }
 
+  private func drawPointer(_ location: CGPoint, pulse: Bool = false) {
+    // Quartz uses global points from the top left of the primary display.
+    guard let primary = NSScreen.screens.first else { return }
+    let screenPoint = CGPoint(x: location.x, y: primary.frame.maxY - location.y)
+    let screen = NSScreen.screens.first { $0.frame.contains(screenPoint) } ?? primary
+    let point = CGPoint(x: screenPoint.x - screen.frame.minX, y: screen.frame.maxY - screenPoint.y)
+    let needsOrder = openSkyPanel?.isVisible != true || openSkyPanel?.frame != screen.frame
+    openSkyPointer.show(at: point, label: "Omi", pulse: pulse)
+    if needsOrder { showOpenSkyPanel(on: screen) }
+    if pulse {
+      let revision = pointerRevision
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
+        guard let self, self.pointerRevision == revision else { return }
+        self.openSkyPointer.pulse = false
+      }
+    }
+  }
+
   private func handleOpenSkyEvent(_ event: [AnyHashable: Any]) {
     let type = event["type"] as? String ?? ""
-    if type == "overlay", let operation = event["op"] as? String, let args = event["args"] as? [String: Any] {
-      if operation == "clear" {
-        openSkyPointer.hide()
-        openSkyPanel?.orderOut(nil)
-        return
-      }
-      guard operation == "point" || operation == "pulse", let x = args["x"] as? CGFloat, let y = args["y"] as? CGFloat else { return }
-      let screen = NSScreen.main ?? NSScreen.screens.first
-      guard let screen else { return }
-      let scale = screen.backingScaleFactor
-      let point = CGPoint(x: x / scale, y: screen.frame.height - y / scale)
-      openSkyPointer.show(at: point, label: args["label"] as? String ?? "", pulse: operation == "pulse")
-      showOpenSkyPanel(on: screen)
+    if type == "pointerStart" {
+      pointerRevision += 1
+      desktopRunning = true
+      if let point = CGEvent(source: nil)?.location { drawPointer(point) }
       return
     }
-    if type == "finished" || type == "error" {
-      let point = openSkyPointer.point
-      DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-        guard let self, self.openSkyPointer.point == point else { return }
-        self.openSkyPointer.hide()
-        self.openSkyPanel?.orderOut(nil)
-      }
-    } else if type == "status" && (event["text"] as? String == "Stopped by you" || event["text"] as? String == "Stopped") {
-      openSkyPointer.hide()
-      openSkyPanel?.orderOut(nil)
+    let stopped = type == "status" && ["Stopped by you", "Stopped"].contains(event["text"] as? String ?? "")
+    guard desktopRunning, stopped || ["finished", "error", "pointerEnd"].contains(type) else { return }
+    desktopRunning = false
+    let revision = pointerRevision
+    DispatchQueue.main.asyncAfter(deadline: .now() + (stopped ? 0 : 0.9)) { [weak self] in
+      guard let self, self.pointerRevision == revision else { return }
+      self.openSkyPointer.hide()
+      self.openSkyPanel?.orderOut(nil)
     }
   }
 
@@ -225,8 +238,9 @@ private struct OmiOpenSkyPointerView: View {
       ZStack(alignment: .topLeading) {
         if let point = state.point {
           Circle()
-            .stroke(Color.orange.opacity(0.9), lineWidth: 2)
-            .frame(width: state.pulse ? 38 : 24, height: state.pulse ? 38 : 24)
+            .stroke(Color.orange.opacity(state.pulse ? 1 : 0.6), lineWidth: state.pulse ? 3 : 1.5)
+            .frame(width: state.pulse ? 48 : 22, height: state.pulse ? 48 : 22)
+            .animation(.easeOut(duration: 0.18), value: state.pulse)
             .position(x: point.x, y: point.y)
             .shadow(color: .black.opacity(0.65), radius: 3)
           Image(systemName: "cursorarrow")
@@ -241,7 +255,7 @@ private struct OmiOpenSkyPointerView: View {
               .padding(.horizontal, 9)
               .padding(.vertical, 5)
               .background(.black.opacity(0.82), in: Capsule())
-              .position(x: min(point.x + 88, geometry.size.width - 88), y: min(point.y + 36, geometry.size.height - 18))
+              .position(x: max(28, min(point.x + 44, geometry.size.width - 28)), y: point.y + 50 > geometry.size.height ? point.y - 24 : point.y + 32)
           }
         }
       }
