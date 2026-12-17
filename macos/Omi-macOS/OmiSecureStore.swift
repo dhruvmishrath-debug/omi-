@@ -62,14 +62,17 @@ class OmiSecureStore: NSObject {
 
   // Only handle paste in the active main chat editor.
   static func consumeClipboardAttachmentPasteShortcut() -> Bool {
-    guard clipboardPasteTargetEnabled, let window = NSApp.keyWindow, !(window is NSPanel),
-          let editor = window.firstResponder as? NSTextView, editor.isEditable else { return false }
+    guard clipboardPasteTargetEnabled, let window = NSApp.keyWindow, !(window is NSPanel) else { return false }
     do {
       let board = NSPasteboard.general
       let items = try pasteboardAttachments(board)
       if items.isEmpty {
         guard let text = board.string(forType: .string), !text.isEmpty else { return false }
-        editor.insertText(text, replacementRange: editor.selectedRange())
+        if let editor = window.firstResponder as? NSTextView, editor.isEditable {
+          editor.insertText(text, replacementRange: editor.selectedRange())
+        } else {
+          NotificationCenter.default.post(name: Notification.Name("OmiClipboardPaste"), object: nil, userInfo: ["text": text])
+        }
         return true
       }
       NotificationCenter.default.post(
@@ -94,6 +97,8 @@ class OmiSecureStore: NSObject {
     }
     if !urls.isEmpty { return Array(urls.prefix(6)).map(OmiAttachment.describe) }
 
+    if let text = pasteboard.string(forType: .string), !text.isEmpty,
+       pasteboard.availableType(from: [.html, .rtf]) != nil { return [] }
     var pastedImage: NSImage?
     let imageTypes = (pasteboard.types ?? []).filter { UTType($0.rawValue)?.conforms(to: .image) == true }
     for type in imageTypes {
@@ -1937,11 +1942,38 @@ struct OmiAttachment: Identifiable, Equatable {
     let accessed = url.startAccessingSecurityScopedResource()
     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
     if item.kind == "folder" {
-      guard let entries = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [], options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]) else {
-        throw CocoaError(.fileReadNoPermission, userInfo: [NSLocalizedDescriptionKey: "Could not list \(item.name)."])
+      let fm = FileManager.default
+      let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey]
+      let entries = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+      let visible = entries.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+      let names = visible.prefix(50).map { String($0.lastPathComponent.prefix(100)) }
+      var summary = "Folder index (showing \(names.count) of \(entries.count)):\n" + names.joined(separator: "\n")
+      let formats: Set<String> = ["md","txt","csv","ts","tsx","js","jsx","swift","py","html","css","rs","go","java","kt","cpp","c","h","rb"]
+      var queue = Array(visible.prefix(80))
+      var count = 0
+      for depth in 0...1 {
+        var next: [URL] = []
+        for child in queue {
+          if count >= 8 || summary.count >= 9500 { break }
+          let name = child.lastPathComponent.lowercased()
+          guard !["node_modules","vendor","build","dist","pods","secrets","__pycache__"].contains(name),
+                !["password","credential","secret","private_key","token"].contains(where: { name.contains($0) }),
+                let info = try? child.resourceValues(forKeys: keys), info.isSymbolicLink == false else { continue }
+          if depth == 0 && info.isDirectory == true && next.count < 80 && child.pathExtension.isEmpty {
+            if let files = try? fm.contentsOfDirectory(at: child, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles) {
+              next += files.sorted { $0.path < $1.path }.prefix(min(12, 80 - next.count))
+            }
+          } else if info.isRegularFile == true && formats.contains(child.pathExtension.lowercased()),
+                    (info.fileSize ?? Int.max) <= 512000,
+                    let text = try? String(contentsOf: child, encoding: .utf8), !text.isEmpty, !text.contains("\0") {
+            let relative = depth == 0 ? child.lastPathComponent : child.deletingLastPathComponent().lastPathComponent + "/" + child.lastPathComponent
+            summary += "\n\nExcerpt from \(relative):\n" + text.prefix(1200)
+            count += 1
+          }
+        }
+        queue = next
       }
-      let names = entries.prefix(50).compactMap { ($0 as? URL)?.lastPathComponent }
-      result["text"] = "Folder contents (first 50 visible items):\n" + names.joined(separator: "\n")
+      result["text"] = String(summary.prefix(10000))
       return result
     }
     guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
@@ -1954,6 +1986,7 @@ struct OmiAttachment: Identifiable, Equatable {
       }
       result["image"] = "data:image/jpeg;base64," + jpeg.base64EncodedString()
       let request = VNRecognizeTextRequest()
+      if #available(macOS 13.0, *) { request.automaticallyDetectsLanguage = true }
       request.recognitionLevel = .accurate
       request.usesLanguageCorrection = true
       if (try? VNImageRequestHandler(url: url).perform([request])) != nil {

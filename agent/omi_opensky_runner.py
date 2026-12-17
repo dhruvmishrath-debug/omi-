@@ -36,6 +36,10 @@ _SEARCH_BROWSER_TASK = re.compile(
     r"^(?:please\s+)?(?:search(?:\s+for)?|look\s+up|find)\s+(?P<query>.+?)\s+(?:in|using|with)\s+(?P<app>safari|google\s+chrome|chrome|firefox|microsoft\s+edge|edge)(?:\s+browser)?[.!]?$",
     re.IGNORECASE,
 )
+_APP_ALIASES = {**_BROWSER_NAMES, "map": "Maps", "maps": "Maps", "apple map": "Maps",
+                "apple maps": "Maps", "calc": "Calculator", "vs code": "Visual Studio Code",
+                "settings": "System Settings", "note": "Notes", "photo": "Photos"}
+
 _APP_OPEN_TASK = re.compile(
     r"^(?:please\s+)?(?:open|launch|start|run)\s+(?:the\s+)?(?P<app>[\w][\w .+&'-]{0,58}?)(?:\s+(?:app|application|program))?[.!]?$",
     re.IGNORECASE,
@@ -57,7 +61,7 @@ def _quick_desktop_task(prompt: str) -> tuple[str, str | None] | None:
     if (re.search(r"\b(?:folder|directory|file|website|url|tab|and|then|search|find|play|send|message|click|type)\b", target, re.I)
             or "/" in target or "\\" in target or "://" in target):
         return None
-    return target, None
+    return _APP_ALIASES.get(target.casefold(), target), None
 
 
 def _initial_target_app(prompt: str) -> str | None:
@@ -74,7 +78,7 @@ def _initial_target_app(prompt: str) -> str | None:
         if match:
             app = re.sub(r"\s+(?:app|application|program)$", "", match.group("app").strip(), flags=re.I)
             if app and not re.search(r"\b(?:anything|any\s+app|the\s+app)\b", app, re.I):
-                return app
+                return _APP_ALIASES.get(app.casefold(), app)
     return None
 
 
@@ -467,7 +471,11 @@ def main() -> int:
             app, query = quick_task
             executor = _native_executor
             emit("status", text=f"Opening {app}…")
-            subprocess.run(["/usr/bin/open", "-a", app], check=True, timeout=10)
+            try:
+                subprocess.run(["/usr/bin/open", "-a", app], check=True, timeout=10, capture_output=True)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                emit("error", text=f"Couldn’t open {app}. Check its name in Applications and try again.")
+                return 1
             deadline = time.monotonic() + 8
             while True:
                 front = executor._call("frontmost")
