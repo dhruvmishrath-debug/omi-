@@ -124,12 +124,46 @@ class OmiSecureStore: NSObject {
       openSkyEvent(event)
       return
     }
-    let response = DispatchQueue.main.sync { performOpenSkyAction(event) }
+    let request = preparePointerAction(event, process: process)
+    let response = DispatchQueue.main.sync { performOpenSkyAction(request) }
     openSkyLock.lock()
     defer { openSkyLock.unlock() }
     guard openSkyProcess === process, process.isRunning, let openSkyInput,
           let data = try? JSONSerialization.data(withJSONObject: response) else { return }
     try? openSkyInput.write(contentsOf: data + Data([0x0A]))
+  }
+
+  // The runner reads responses serially on a worker queue. Keep frame delays
+  // here so Stop and the chat window remain responsive during pointer motion.
+  private static func preparePointerAction(_ event: [String: Any], process: Process) -> [String: Any] {
+    guard var args = event["args"] as? [String: Any], let action = event["action"] as? String,
+          ["move", "click", "right_click", "double_click", "drag", "scroll"].contains(action) ||
+          (action == "post_event" && ["mouse_move", "mouse_down", "scroll"].contains(args["kind"] as? String ?? "")),
+          let x = (args["x"] as? NSNumber)?.doubleValue, let y = (args["y"] as? NSNumber)?.doubleValue,
+          x.isFinite, y.isFinite, abs(x) < 100000, abs(y) < 100000,
+          let start = CGEvent(source: nil)?.location,
+          let pid = DispatchQueue.main.sync(execute: { NSWorkspace.shared.frontmostApplication?.processIdentifier }) else { return event }
+    var request = event
+    if args["targetPID"] == nil { args["targetPID"] = pid }
+    request["args"] = args
+    let distance = hypot(x - start.x, y - start.y)
+    let frames = distance < 6 ? 0 : min(20, 6 + Int(distance / 65))
+    for frame in 0..<frames {
+      let t = Double(frame + 1) / Double(frames)
+      let eased = t * t * (3 - 2 * t)
+      var point = args
+      point["x"] = start.x + (x - start.x) * eased
+      point["y"] = start.y + (y - start.y) * eased
+      let ok = DispatchQueue.main.sync {
+        performOpenSkyAction(["action": "move", "args": point])["ok"] as? Bool == true
+      }
+      if !ok || !process.isRunning {
+        request["action"] = "cancelled"
+        return request
+      }
+      Thread.sleep(forTimeInterval: 0.014)
+    }
+    return request
   }
 
   private static func performOpenSkyAction(_ event: [String: Any]) -> [String: Any] {
@@ -170,6 +204,7 @@ class OmiSecureStore: NSObject {
             let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: button) else { return false }
       // Post at the HID tap so the normal macOS cursor visibly follows Omi's
       // action, just as it does for a real mouse.
+      if type == .mouseMoved && CGWarpMouseCursorPosition(location) != .success { return false }
       event.flags = flags
       event.post(tap: .cghidEventTap)
       return true
@@ -209,6 +244,31 @@ class OmiSecureStore: NSObject {
       return true
     }
     switch action {
+    case "focused_field":
+      // Cmd-L focuses browser chrome. Only click a verified editable field.
+      let app = AXUIElementCreateApplication(pid)
+      AXUIElementSetMessagingTimeout(app, 0.25)
+      func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value
+      }
+      guard let raw = attribute(app, kAXFocusedUIElementAttribute),
+            CFGetTypeID(raw) == AXUIElementGetTypeID() else { return result("keyboard") }
+      let field = raw as! AXUIElement
+      guard let role = attribute(field, kAXRoleAttribute) as? String,
+            ["AXTextField", "AXComboBox", "AXSearchField"].contains(role),
+            let pos = attribute(field, kAXPositionAttribute), CFGetTypeID(pos) == AXValueGetTypeID(),
+            let size = attribute(field, kAXSizeAttribute), CFGetTypeID(size) == AXValueGetTypeID() else { return result("keyboard") }
+      var origin = CGPoint.zero
+      var bounds = CGSize.zero
+      guard AXValueGetValue(pos as! AXValue, .cgPoint, &origin),
+            AXValueGetValue(size as! AXValue, .cgSize, &bounds), bounds.width > 0, bounds.height > 0 else { return result("keyboard") }
+      let center = CGPoint(x: origin.x + bounds.width / 2, y: origin.y + bounds.height / 2)
+      var hit: AXUIElement?
+      guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(center.x), Float(center.y), &hit) == .success,
+            let hit, CFEqual(hit, field) else { return result("keyboard") }
+      return ["type": "native_result", "id": identifier, "ok": true, "result": "field", "x": center.x, "y": center.y]
     case "move", "click", "double_click", "right_click":
       guard let location = point() else { return failure("The pointer coordinates were invalid.") }
       guard postMouse(.mouseMoved, at: location) else { return failure("The target app changed before Omi moved the cursor.") }

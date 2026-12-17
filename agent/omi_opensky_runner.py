@@ -481,6 +481,11 @@ def main() -> int:
                 target = front["pid"]
                 executor._call("press", keys=["command", "l"], targetPID=target)
                 time.sleep(0.2)
+                field = executor._call("focused_field", targetPID=target)
+                if field["result"] == "field":
+                    emit("status", text="Clicking the browser address bar…")
+                    executor._call("click", x=field["x"], y=field["y"], targetPID=target)
+                    executor._call("press", keys=["command", "a"], targetPID=target)
                 executor._call("type_text", text=query, targetPID=target)
                 time.sleep(0.1)
                 executor._call("press", keys=["enter"], targetPID=target)
@@ -513,7 +518,7 @@ def main() -> int:
             freefall_source = os.environ.get("OMI_FREEFALL_SOURCE", "")
             if not freefall_source or not os.path.isfile(os.path.join(freefall_source, "freefall", "__init__.py")):
                 raise ValueError("The Omi desktop runtime is not set up yet. Open Settings → Computer Use and choose Set up.")
-            config["prompt"] = prompt
+            config["prompt"] = prompt + "\nPrefer visible mouse clicks and scrolling for navigation. Click the intended field before typing."
             return _run_freefall(config, freefall_source)
         sys.path.insert(0, source)
 
@@ -601,7 +606,7 @@ def main() -> int:
             confirm_all=access_mode == "ask-every-time",
             reasoning_effort=reasoning_effort,
             on_event=lambda kind, text: emit(kind, text=text),
-            instructions=("This is macOS. Use `mod` for Command shortcuts (for example mod+l in a browser and mod+s to save). "
+            instructions=("This is macOS. Use visible mouse clicks and scrolling for navigation. Click the intended field before typing. Use Command shortcuts only if needed. "
                           "Prefer the named controls in the latest accessibility list; use pixels only when no matching control exists. "
                           "Accept short, natural commands and carry them through end to end. If Omi's startup step already opened and verified the requested first app, inspect the current screenshot and continue there; otherwise open the exact requested app first. "
                           "Never type into Omi when the task names another app. Search in the requested app or browser, and use Finder for folder tasks. "
