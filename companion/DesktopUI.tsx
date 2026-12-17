@@ -42,11 +42,17 @@ type ButtonProps = Omit<PressableProps, 'style'> & {
 export function SurfaceButton({style, hoverStyle, ...props}: ButtonProps) {
   const p = usePalette();
   const [over, setOver] = useState(false);
+  const [focused, setFocused] = useState(false);
   return <Pressable accessibilityRole="button" {...props}
-    onHoverIn={() => setOver(true)} onHoverOut={() => setOver(false)}
+    accessibilityState={{...props.accessibilityState, disabled: props.disabled ?? props.accessibilityState?.disabled}}
+    onFocus={event => { setFocused(true); props.onFocus?.(event); }}
+    onBlur={event => { setFocused(false); props.onBlur?.(event); }}
+    onHoverIn={event => { setOver(true); props.onHoverIn?.(event); }}
+    onHoverOut={event => { setOver(false); props.onHoverOut?.(event); }}
     style={({pressed}) => [
       style, !props.disabled && over && (hoverStyle ?? {backgroundColor: p.hover}),
-      pressed && {opacity: 0.69},
+      focused && !props.disabled && {outlineColor: p.ring, outlineWidth: 2, outlineOffset: 1},
+      pressed && {opacity: 0.76},
     ]} />;
 }
 
@@ -121,10 +127,10 @@ export function Sidebar({screen, rail, compact, overlay, mascot, tasks, selected
         </View>
         {tasks.map(task => {
           const active = screen === 'home' && task === selectedTask;
-          return <SurfaceButton key={task} accessibilityLabel={task} tooltip={task} onPress={() => onTask(task)}
+          return <SurfaceButton key={task} accessibilityState={{selected: active, busy: task === runningTask}} accessibilityLabel={task} tooltip={task} onPress={() => onTask(task)}
             style={[s.navRow, s.recentRow, active && {backgroundColor: p.elevated}]}>
             <OmiIcon name={task === runningTask ? 'activity' : 'chat'} size={15} color={active || task === runningTask ? p.accent : p.muted} />
-            <Text numberOfLines={1} style={[s.recentText, {color: active ? p.text : p.secondary}]}>{task}</Text>
+            <Text numberOfLines={1} style={[s.recentText, active && {fontWeight: '600'}, {color: active ? p.text : p.secondary}]}>{task}</Text>
           </SurfaceButton>;
         })}
         {!tasks.length && <Text style={[s.empty, {color: p.muted}]}>{query.trim() ? 'No matching chats' : 'Your chats will appear here.'}</Text>}
@@ -157,7 +163,7 @@ export function Toolbar({width, panel, onPanel, workspace, onWorkspace, onOption
   onWorkspace: () => void; onOptions?: () => void;
 }) {
   const p = usePalette();
-  const small = width < 715;
+  const small = width < 780;
   return <View style={[s.toolbar, {borderColor: p.line, paddingHorizontal: small ? 8 : 22}]}>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabs}>
       {panels.map(([value, icon]) => {
@@ -236,22 +242,22 @@ const s = StyleSheet.create({
   rail: {width: 60, paddingHorizontal: 9},
   drawer: {position: 'absolute', top: 0, bottom: 0, left: 0, zIndex: 13, shadowOpacity: .18, shadowRadius: 16, shadowOffset: {width: 6, height: 0}},
   scroll: {flex: 1, minHeight: 0},
-  brand: {height: 62, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 6, marginBottom: 8},
+  brand: {height: 53, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 6, marginBottom: 8},
   brandButton: {flexDirection: 'row', alignItems: 'center', gap: 8},
   logo: {width: 27, height: 36, resizeMode: 'contain'},
   wordmark: {fontSize: 22, fontWeight: '700', letterSpacing: -.9},
-  icon: {minWidth: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 8},
-  navRow: {flexDirection: 'row', alignItems: 'center', minHeight: 37, borderRadius: 9, gap: 12, paddingHorizontal: 11, marginBottom: 2},
+  icon: {minWidth: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 8},
+  navRow: {flexDirection: 'row', alignItems: 'center', minHeight: 36, borderRadius: 9, gap: 10, paddingHorizontal: 10, marginBottom: 2},
   navText: {flex: 1, fontSize: 13.5, fontWeight: '500'},
-  newTask: {borderWidth: 1, minHeight: 39, marginBottom: 9},
+  newTask: {borderWidth: 1, minHeight: 38, marginBottom: 10},
   keys: {fontSize: 11.5, letterSpacing: .7, fontWeight: '500'},
   search: {borderWidth: 1, paddingRight: 2, gap: 6, marginBottom: 9},
   input: {flex: 1, fontSize: 13, padding: 0},
   recent: {marginTop: 14, paddingTop: 10, borderTopWidth: 1},
   recentHeader: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 10, paddingRight: 3, marginBottom: 4},
   section: {fontSize: 12, fontWeight: '600'},
-  recentRow: {gap: 10, minHeight: 33},
-  recentText: {fontSize: 12.5, flex: 1},
+  recentRow: {gap: 11, minHeight: 34, paddingLeft: 11},
+  recentText: {fontSize: 13, lineHeight: 18, flex: 1},
   empty: {paddingHorizontal: 10, fontSize: 12, lineHeight: 18, marginTop: 2},
   bottom: {paddingTop: 12, borderTopWidth: 1},
   mini: {paddingHorizontal: 8, gap: 9, paddingVertical: 9, borderWidth: 1, marginBottom: 8, borderRadius: 12},
@@ -263,11 +269,11 @@ const s = StyleSheet.create({
   center: {justifyContent: 'center', paddingHorizontal: 0, paddingLeft: 0},
   toolbar: {height: 61, borderBottomWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 8},
   tabs: {flexDirection: 'row', alignItems: 'center', gap: 3},
-  tab: {paddingHorizontal: 11, paddingVertical: 8, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 7},
-  tabLabel: {fontWeight: '500', fontSize: 12.5},
-  workspace: {maxWidth: '29%', borderWidth: 1, borderRadius: 9, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, height: 33},
-  starters: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 9, marginTop: 18},
-  starter: {flexDirection: 'row', alignItems: 'center', borderRadius: 18, borderWidth: 1, paddingHorizontal: 14, minHeight: 35, gap: 8},
+  tab: {paddingHorizontal: 12, minHeight: 34, borderRadius: 9, flexDirection: 'row', alignItems: 'center', gap: 7},
+  tabLabel: {fontWeight: '500', fontSize: 13, lineHeight: 18},
+  workspace: {maxWidth: '29%', borderWidth: 1, borderRadius: 9, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, height: 34},
+  starters: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 16},
+  starter: {flexDirection: 'row', alignItems: 'center', borderRadius: 18, borderWidth: 1, paddingHorizontal: 14, minHeight: 36, gap: 8},
   picker: {flexDirection: 'row', gap: 14, flexWrap: 'wrap', marginTop: 16, marginBottom: 14},
   choice: {flexGrow: 1, flexBasis: 140, borderWidth: 1.5, borderRadius: 16, alignItems: 'center', paddingVertical: 20, gap: 12},
   radio: {position: 'absolute', top: 14, right: 14, width: 18, height: 18, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center'},

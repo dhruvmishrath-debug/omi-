@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   Alert,
   Animated,
   ActivityIndicator,
@@ -96,6 +97,13 @@ const EMPTY_HISTORY = { tasks: [], conversations: {}, archivedTasks: [] };
 
 function App() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const [reduceMotion, setReduceMotion] = useState(true);
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled().then(value => { if (mounted) setReduceMotion(value); }).catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+    return () => { mounted = false; subscription.remove(); };
+  }, []);
   const systemColorScheme = useColorScheme();
   const [themeMode, setThemeMode] = useState<ThemeMode>('system');
   const resolvedTheme: ResolvedTheme = themeMode === 'system' ? (systemColorScheme === 'light' ? 'light' : 'dark') : themeMode;
@@ -1663,7 +1671,7 @@ function App() {
                       const newMessage = previous.count !== messages.length;
                       const sent = newMessage && messages.at(-1)?.role === 'user';
                       if (previous.task !== selectedTask || sent || (followWork.current && (newMessage || (respondingTask === selectedTask && isResponding)))) {
-                        messageScroll.current?.scrollToEnd({animated: previous.task === selectedTask});
+                        messageScroll.current?.scrollToEnd({animated: !reduceMotion && newMessage && previous.task === selectedTask});
                         lastScroll.current = {task: selectedTask, count: messages.length};
                       }
                     }}
@@ -1680,7 +1688,7 @@ function App() {
                       <View style={[styles.chatColumn, styles.messageRow, message.role === 'user' && styles.userMessageRow]}>
                         {message.role === 'assistant' && <View style={styles.messageAvatar}><Image source={require('./assets/omi-mascot.png')} style={styles.messageAvatarImage} /></View>}
                         <View style={message.role === 'user' ? styles.userBubble : styles.messageBubble}>
-                          <View style={styles.messageHeader}>
+                          <View style={message.role === 'user' ? styles.promptActions : styles.messageHeader}>
                             {message.role === 'assistant' && <Text style={styles.assistantName}>Omi</Text>}
                             <CopyButton text={message.text} label={message.role === 'assistant' ? 'Copy reply' : 'Copy prompt'} />
                           </View>
@@ -1710,7 +1718,7 @@ function App() {
                 {(menu === 'model' || menu === 'add' || menu === 'mode' || menu === 'access') &&
                   <Pressable accessibilityLabel="Dismiss menu" style={styles.menuBackdrop} onPress={() => setMenu(null)} />}
                 <Composer
-                  inputRef={inputRef} width={mainWidth} height={windowHeight} starterPage={starterPage}
+                  inputRef={inputRef} reduceMotion={reduceMotion} width={Math.min(720, mainWidth - 2 * chatInset)} height={windowHeight} starterPage={starterPage}
                   accessMode={computerAccessMode}
                   onAccessMode={setAccess}
                   desktopControlEnabled={desktopControlEnabled}
@@ -1814,15 +1822,21 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 /** Group fenced code so selection and copying retain indentation and blank lines. */
 function FormattedMessage({ text }: { text: string }) {
-  const blocks = text.split(/^[ \t]{0,3}```[^\r\n]*\r?\n([\s\S]*?)(?:^[ \t]{0,3}```[ \t]*(?:\r?\n|$)|(?![\s\S]))/m);
+  const blocks = text.split(/^[ \t]{0,3}`{3}([\w.+#-]*)[^\r\n]*\r?\n([\s\S]*?)(?:^[ \t]{0,3}`{3}[ \t]*(?:\r?\n|$)|(?![\s\S]))/m);
   return (
     <View style={styles.formattedMessage}>
       {blocks.map((block, blockIndex) => {
-        if (blockIndex % 2 === 1) {
+        if (blockIndex % 3 === 1) return null;
+        if (blockIndex % 3 === 2) {
           const code = block.replace(/\r?\n$/, '');
           return <View key={blockIndex} style={styles.codeBlock}>
-            <CopyButton text={code} label="Copy code" />
-            <Text selectable style={styles.markdownCodeBlock}>{code}</Text>
+            <View style={styles.codeHeader}>
+              <Text numberOfLines={1} style={styles.codeLanguage}>{blocks[blockIndex - 1] || 'Code'}</Text>
+              <CopyButton text={code} label="Copy code" />
+            </View>
+            <ScrollView horizontal contentContainerStyle={{paddingBottom: 4}}>
+              <Text selectable style={styles.markdownCodeBlock}>{code}</Text>
+            </ScrollView>
           </View>;
         }
         return <View key={blockIndex}>{block.replace(/^\r?\n|\r?\n$/g, '').split(/\r?\n/).map((line, index) => {
@@ -1964,8 +1978,9 @@ function WorkLog({steps, started, seconds = 0, preview}: {steps: WorkStep[]; sta
   </View>;
 }
 
-function Composer({ inputRef, width, height, starterPage, draft, setDraft, model, mode, setMode, menu, setMenu, listening, setListening, dictationError = '', onSend, onStop, stopAvailable, steeringAvailable, modelOptions, onSelectModel, sendDisabled, accessMode, onAccessMode, desktopControlEnabled, desktopSessionApproved, onToggleDesktopControl, attachments, pickingAttachments, onAttach, onSelectRange, onPasteAttachments, onRemoveAttachment, onChooseWorkspace, onStartWork, onOpenTool }: {
+function Composer({ inputRef, reduceMotion, width, height, starterPage, draft, setDraft, model, mode, setMode, menu, setMenu, listening, setListening, dictationError = '', onSend, onStop, stopAvailable, steeringAvailable, modelOptions, onSelectModel, sendDisabled, accessMode, onAccessMode, desktopControlEnabled, desktopSessionApproved, onToggleDesktopControl, attachments, pickingAttachments, onAttach, onSelectRange, onPasteAttachments, onRemoveAttachment, onChooseWorkspace, onStartWork, onOpenTool }: {
   inputRef: React.RefObject<TextInput | null>;
+  reduceMotion: boolean;
   width: number;
   height: number;
   starterPage: boolean;
@@ -2005,11 +2020,24 @@ function Composer({ inputRef, width, height, starterPage, draft, setDraft, model
   const [focused, setFocused] = useState(false);
   const p = usePalette();
   useEffect(() => () => { NativeModules.OmiSecureStore?.setClipboardPasteTarget?.(false); }, []);
-  const dense = width < 675;
+  const dense = width < 650 || steeringAvailable;
+  const compactTools = width < 540 || (steeringAvailable && width < 630);
   const maxMenuHeight = Math.max(110, Math.min(316, height - inputHeight - (starterPage ? 260 : 202)));
+  const menuProgress = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (!menu || reduceMotion) { menuProgress.setValue(1); return; }
+    menuProgress.setValue(0);
+    const entrance = Animated.timing(menuProgress, {toValue: 1, duration: 130, useNativeDriver: true});
+    entrance.start();
+    return () => entrance.stop();
+  }, [menu, menuProgress, reduceMotion]);
+  const menuMotion = {
+    opacity: menuProgress.interpolate({inputRange: [0, 1], outputRange: [.65, 1]}),
+    transform: [{translateY: menuProgress.interpolate({inputRange: [0, 1], outputRange: [4, 0]})}],
+  };
   const micPulse = useRef(new Animated.Value(1)).current;
   useEffect(() => {
-    if (!listening) {
+    if (!listening || reduceMotion) {
       micPulse.stopAnimation();
       micPulse.setValue(1);
       return;
@@ -2020,7 +2048,7 @@ function Composer({ inputRef, width, height, starterPage, draft, setDraft, model
     ]));
     pulse.start();
     return () => pulse.stop();
-  }, [listening, micPulse]);
+  }, [listening, micPulse, reduceMotion]);
   const access = ACCESS_OPTIONS.find(option => option.id === accessMode)!;
   const disabled = sendDisabled || pickingAttachments || (!draft.trim() && !attachments.length);
   const addActions = [
@@ -2051,32 +2079,32 @@ function Composer({ inputRef, width, height, starterPage, draft, setDraft, model
   </View>;
   return (
     <View style={styles.composerWrap}>
-      {menu === 'access' && <View style={[styles.floatingMenu, styles.accessMenu]}>
+      {menu === 'access' && <Animated.View style={[styles.floatingMenu, styles.accessMenu, menuMotion]}>
         <ScrollView style={{maxHeight: maxMenuHeight}} keyboardShouldPersistTaps="handled">
           <Text style={styles.addHeading}>Action approvals</Text>
           <AccessChoices value={accessMode} onChange={value => { setMenu(null); onAccessMode(value); }} />
         </ScrollView>
-      </View>}
+      </Animated.View>}
       {menu === 'model' && <FloatingMenu items={[...modelOptions, 'Manage models…']} selectedItem={model}
         onSelect={item => { onSelectModel(item); setMenu(null); }} onClose={() => setMenu(null)} maxHeight={maxMenuHeight} />}
-      {(menu === 'mode' || menu === 'add') && <View style={styles.floatingMenu}>
+      {(menu === 'mode' || menu === 'add') && <Animated.View style={[styles.floatingMenu, menuMotion]}>
         <ScrollView style={{maxHeight: maxMenuHeight}} keyboardShouldPersistTaps="always">
           {menu === 'add' && addSection('Add to draft', addActions)}
           {addSection('Mode', modes)}
           {menu === 'add' && addSection('Work starters and tools', tools)}
         </ScrollView>
-      </View>}
-      <View style={[styles.composer, {borderColor: focused ? p.ring : p.outline, backgroundColor: p.panel, shadowOpacity: p === palettes.light ? .07 : .18}]}>
+      </Animated.View>}
+      <View style={[styles.composer, {borderColor: focused ? p.ring : p.outline, backgroundColor: p.panel, shadowOpacity: focused ? .16 : .07}]}>
         {attachments.length > 0 && <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.attachmentStrip} contentContainerStyle={styles.attachmentStripContent}>
           {attachments.map(file => <View key={file.path} style={[styles.attachmentCard, {backgroundColor: p.elevated, borderColor: p.outline}]}>
             {file.kind === 'image'
               ? <Image source={{ uri: `file://${encodeURI(file.path).replace(/#/g, '%23').replace(/\?/g, '%3F')}` }} style={styles.attachmentImage} />
-              : <Text style={styles.attachmentGlyph}>{file.kind === 'folder' ? '▣' : '▤'}</Text>}
+              : <View style={[styles.attachmentBadge, {backgroundColor: p.warm}]}><OmiIcon name={file.kind === 'folder' ? 'folder' : 'files'} size={19} color={p.accent}/></View>}
             <View style={{flex: 1, gap: 3}}>
               <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.attachmentName, {color: p.text}]}>{file.name}</Text>
               <Text numberOfLines={1} style={{fontSize: 11, color: p.secondary}}>{file.kind === 'image' ? 'Image · Text scan' : file.kind === 'folder' ? 'Folder · File excerpts' : 'Document'}</Text>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${file.name}`} onPress={() => onRemoveAttachment(file.path)} style={styles.attachmentRemove}><Text style={styles.attachmentRemoveText}>×</Text></Pressable>
+            <SurfaceButton tooltip="Remove attachment" accessibilityLabel={`Remove ${file.name}`} onPress={() => onRemoveAttachment(file.path)} style={styles.attachmentRemove}><Text style={styles.attachmentRemoveText}>×</Text></SurfaceButton>
           </View>)}
         </ScrollView>}
         <PasteableTextInput
@@ -2112,22 +2140,22 @@ function Composer({ inputRef, width, height, starterPage, draft, setDraft, model
               <Text style={styles.chipText}>{mode}</Text>
               <OmiIcon name="chevronDown" size={12} color={p.muted}/>
             </SurfaceButton>
-            <SurfaceButton accessibilityLabel={'Model: ' + model} tooltip={model} style={[styles.composerChip, styles.modelChip]}
+            <SurfaceButton accessibilityLabel={'Model: ' + model} tooltip={model} accessibilityState={{expanded: menu === 'model'}} style={[styles.composerChip, styles.modelChip]}
               onPress={() => setMenu(menu === 'model' ? null : 'model')}>
-              {width > 535 ? <Text numberOfLines={1} style={[styles.chipText, styles.modelChipText]}>{model}</Text> : <OmiIcon name="layers" color={p.secondary} size={16} />}
+              {!compactTools ? <Text numberOfLines={1} style={[styles.chipText, styles.modelChipText, {maxWidth: Math.max(72, width - 600)}]}>{model}</Text> : <OmiIcon name="layers" color={p.secondary} size={16} />}
               <OmiIcon name="chevronDown" color={p.muted} size={12}/>
             </SurfaceButton>
             <SurfaceButton accessibilityLabel={'Permissions: ' + access.label} tooltip={access.label} accessibilityState={{expanded: menu === 'access'}}
               style={styles.composerChip} onPress={() => setMenu(menu === 'access' ? null : 'access')}>
               <OmiIcon name="shield" size={16} color={accessMode === 'full-access' ? p.accent : p.muted}/>
-              {(!dense || accessMode === 'full-access') && <Text style={[styles.chipText, accessMode === 'full-access' && styles.fullAccessText]}>{access.label}</Text>}
+              {(!dense || (!compactTools && accessMode === 'full-access')) && <Text style={[styles.chipText, accessMode === 'full-access' && styles.fullAccessText]}>{access.label}</Text>}
               <OmiIcon name="chevronDown" size={12} color={p.muted}/>
             </SurfaceButton>
             <SurfaceButton accessibilityLabel={`Desktop control ${desktopControlEnabled ? 'on' : 'off'}`} tooltip={desktopControlEnabled ? desktopSessionApproved ? 'Desktop control is allowed for this Omi session' : 'Allow Omi to use the screen, mouse, and keyboard for tasks you send' : 'Turn on desktop control for this chat'} accessibilityState={{checked: desktopControlEnabled}}
               style={[styles.composerChip, {backgroundColor: desktopControlEnabled ? p.warm : p.elevated}]}
               onPress={onToggleDesktopControl}>
               <OmiIcon name="monitor" size={15} color={desktopControlEnabled ? p.accent : p.muted}/>
-              <Text style={[styles.chipText, desktopControlEnabled && {color: p.accent}]}>{desktopControlEnabled ? desktopSessionApproved ? 'Desktop Allowed' : 'Desktop On' : 'Desktop Off'}</Text>
+              {!compactTools && <Text numberOfLines={1} style={[styles.chipText, desktopControlEnabled && {color: p.accent}]}>{desktopControlEnabled ? desktopSessionApproved ? 'Desktop Allowed' : 'Desktop On' : 'Desktop Off'}</Text>}
             </SurfaceButton>
           </View>
           <View style={styles.composerRight}>
@@ -2139,9 +2167,9 @@ function Composer({ inputRef, width, height, starterPage, draft, setDraft, model
                 <OmiIcon name={listening ? 'activity' : 'mic'} size={19} color={listening ? p.accent : p.secondary} />
               </SurfaceButton>
             </Animated.View>
-            {stopAvailable && <Pressable accessibilityRole="button" accessibilityLabel="Stop response" onPress={onStop} style={[styles.sendButton, {backgroundColor: p.accent}]}>
+            {stopAvailable && <SurfaceButton tooltip="Stop response" hoverStyle={{opacity: .86}} accessibilityLabel="Stop response" onPress={onStop} style={[styles.sendButton, {backgroundColor: p.accent}]}>
                 <View style={{width: 12, height: 12, backgroundColor: p.onAccent, borderRadius: 3}}/>
-              </Pressable>}
+              </SurfaceButton>}
             {(!stopAvailable || steeringAvailable) && <SurfaceButton accessibilityLabel={steeringAvailable ? 'Send instruction to Omi' : 'Send message'} tooltip={steeringAvailable ? 'Steer the running desktop task' : 'Send message'} disabled={disabled}
                   accessibilityState={{disabled}} onPress={onSend} hoverStyle={{opacity: .86}}
                   style={[styles.sendButton, {backgroundColor: p.accent, opacity: disabled ? .58 : 1}]}>
@@ -3449,7 +3477,7 @@ const rawStyles = StyleSheet.create({
   belowWelcome: {flex: 1.25},
   welcome: {width: '100%', alignItems: 'center', justifyContent: 'flex-end', flexShrink: 1, minHeight: 0, overflow: 'hidden'},
   welcomeTitle: {fontSize: 34, fontWeight: '600', letterSpacing: -1.05, color: COLORS.text, textAlign: 'center', marginBottom: 26},
-  chatTitle: {fontSize: 17, fontWeight: '600', color: COLORS.text, marginBottom: 22},
+  chatTitle: {fontSize: 19, lineHeight: 25, letterSpacing: -.35, fontWeight: '600', color: COLORS.text, marginBottom: 24},
   composerWrap: {width: '100%', maxWidth: 720, position: 'relative', zIndex: 5},
   addHeading: { color: '#C4A58B', fontSize: 12.5, fontWeight: '600', marginTop: 7, marginBottom: 4, marginHorizontal: 9 },
   addItemDetail: { color: COLORS.secondary, fontSize: 11.5, marginTop: 3 },
@@ -3457,12 +3485,12 @@ const rawStyles = StyleSheet.create({
   attachmentStripContent: { gap: 7, alignItems: 'center' },
   attachmentCard: { flexDirection: 'row', alignItems: 'center', gap: 9, width: 209, height: 56, paddingHorizontal: 9, borderWidth: 1, borderRadius: 13 },
   attachmentImage: { width: 38, height: 38, borderRadius: 8, resizeMode: 'cover' },
-  attachmentGlyph: { color: COLORS.accent, fontSize: 17 },
+  attachmentBadge: {width: 38, height: 38, borderRadius: 8, justifyContent: 'center', alignItems: 'center'},
   attachmentName: { fontWeight: '600', fontSize: 12.5, color: COLORS.text },
-  attachmentRemove: { alignItems: 'center', justifyContent: 'center', width: 24, height: 26 },
+  attachmentRemove: { alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 8 },
   attachmentRemoveText: { color: COLORS.secondary, fontSize: 17 },
-  composer: {minHeight: 125, borderWidth: 1, borderRadius: 21, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 12,
-    shadowColor: '#000', shadowRadius: 18, shadowOffset: {width: 0, height: 5}},
+  composer: {minHeight: 124, borderWidth: 1, borderRadius: 20, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 12,
+    shadowColor: '#000', shadowRadius: 14, shadowOffset: {width: 0, height: 4}},
   composerInput: {minHeight: 53, maxHeight: 115, color: COLORS.text, fontSize: 15, paddingHorizontal: 5, paddingVertical: 4, textAlignVertical: 'top', outlineStyle: 'none'} as any,
   composerBottom: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 8},
   composerLeft: {flexGrow: 1, flexShrink: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4, minWidth: 0},
@@ -3472,26 +3500,27 @@ const rawStyles = StyleSheet.create({
   modelChipText: {flexShrink: 1, maxWidth: 198},
   chipText: {color: '#CCCCCC', fontSize: 12, fontWeight: '500'},
   composerRight: {flexDirection: 'row', alignItems: 'center', gap: 7, marginLeft: 'auto'},
-  voiceButton: {width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17},
+  voiceButton: {width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18},
   dictationError: {color: '#F0A09A', fontSize: 12, lineHeight: 17, marginVertical: 5},
-  sendButton: {width: 35, height: 35, borderRadius: 18, alignItems: 'center', justifyContent: 'center'},
+  sendButton: {width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center'},
   disclaimer: {color: COLORS.muted, fontSize: 12.5, textAlign: 'center', marginTop: 10, marginBottom: 2},
   messages: {flex: 1, minHeight: 0, alignSelf: 'stretch'},
   chatColumn: {alignSelf: 'center', width: '100%', maxWidth: 720},
   liveWork: {marginTop: 18, paddingLeft: 41, paddingRight: 10},
   messageContent: {paddingTop: 24, paddingBottom: 16},
-  messageSeparator: {height: 24},
+  messageSeparator: {height: 22},
   messageRow: {flexDirection: 'row', alignItems: 'flex-start', gap: 11, width: '100%'},
   userMessageRow: {justifyContent: 'flex-end'},
   messageAvatar: {width: 30, height: 34, alignItems: 'center'},
   messageAvatarImage: {width: 30, height: 34, resizeMode: 'contain'},
   messageBubble: {flex: 1, minWidth: 0, paddingRight: 10},
-  userBubble: {width: '84%', maxWidth: 420, minWidth: 0, backgroundColor: '#292929', borderRadius: 17, borderTopRightRadius: 5, paddingHorizontal: 16, paddingBottom: 13, paddingTop: 5},
-  messageHeader: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 1},
+  promptActions: {position: 'absolute', right: 6, top: 7, zIndex: 1},
+  userBubble: {maxWidth: '84%', minHeight: 42, minWidth: 72, flexShrink: 1, backgroundColor: '#292929', borderRadius: 17, borderTopRightRadius: 6, paddingLeft: 16, paddingRight: 42, paddingVertical: 10},
+  messageHeader: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 4},
   assistantName: {color: '#D8B28E', fontSize: 13, fontWeight: '600'},
-  copyButton: {alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 6, padding: 6, borderRadius: 6, marginLeft: 'auto'},
+  copyButton: {alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, padding: 6, borderRadius: 6, marginLeft: 'auto'},
   copyLabel: {color: '#B8B8B8', fontSize: 12.5, fontWeight: '500'},
-  messageText: {color: '#E4E4E4', fontSize: 14.5, lineHeight: 23, flexShrink: 1},
+  messageText: {color: '#E4E4E4', fontSize: 15, lineHeight: 23, flexShrink: 1},
   phoneActivity: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginVertical: 5, padding: 8,
     borderRadius: 7, backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line },
   emptyPanel: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -3609,30 +3638,32 @@ const rawStyles = StyleSheet.create({
   settingsNavTitle: {color: COLORS.text, fontSize: 19, fontWeight: '600', marginHorizontal: 8, marginBottom: 15},
   settingsGroupHeading: {color: COLORS.muted, fontSize: 12.5, fontWeight: '600', paddingHorizontal: 9, paddingTop: 16, paddingBottom: 8},
   settingsSearch: {height: 35, borderWidth: 1, borderColor: '#414141', backgroundColor: COLORS.panel, borderRadius: 9, paddingLeft: 10, marginBottom: 5, flexDirection: 'row', alignItems: 'center', gap: 8},
-  settingsNavItem: {minHeight: 35, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, borderRadius: 8, marginBottom: 2},
+  settingsNavItem: {minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, borderRadius: 8, marginBottom: 2},
   settingsNavText: {color: '#CFCFCF', fontSize: 12.5, flexShrink: 1},
   settingsNavTextSelected: {color: '#FFC18F', fontWeight: '600'},
   settingsEmptySearch: {color: COLORS.muted, fontSize: 12, lineHeight: 17, paddingHorizontal: 9, paddingVertical: 12},
   settingsScroll: {flex: 1, minWidth: 0},
-  settingsContent: {paddingHorizontal: 31, paddingTop: 26, paddingBottom: 34, maxWidth: 740, width: '100%', alignSelf: 'center'},
+  settingsContent: {paddingHorizontal: 32, paddingTop: 28, paddingBottom: 40, maxWidth: 740, width: '100%', alignSelf: 'center'},
   settingsContentCompact: {paddingHorizontal: 16, paddingTop: 18, paddingBottom: 24},
   workingRow: { width: '100%', maxWidth: 750, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 11, paddingHorizontal: 12, marginBottom: 8, borderRadius: 9, borderWidth: 1, borderColor: '#3C352D', backgroundColor: '#242321' },
   workingText: { color: '#D2B894', fontSize: 12.5 },
   formattedMessage: { gap: 2 },
-  markdownParagraphSpace: { height: 7 },
+  markdownParagraphSpace: { height: 10 },
   markdownHeading: {color: COLORS.text, fontSize: 17, lineHeight: 25, fontWeight: '600', marginTop: 9, marginBottom: 4},
   markdownStrong: { fontWeight: '700' },
   markdownEmphasis: { fontStyle: 'italic' },
   markdownCode: { color: '#F0C28F', fontFamily: 'Menlo', fontSize: 12.5, backgroundColor: '#303030' },
+  codeHeader: {flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 38, borderBottomWidth: 1, borderBottomColor: COLORS.line, marginBottom: 12},
+  codeLanguage: {flexShrink: 1, fontWeight: '600', fontSize: 12, color: COLORS.secondary},
   codeBlock: {backgroundColor: '#161616', borderWidth: 1, borderColor: COLORS.line, borderRadius: 11, paddingHorizontal: 13, paddingBottom: 12, marginVertical: 8},
   markdownCodeBlock: {color: '#E7C9A6', fontFamily: 'Menlo', fontSize: 12.5, lineHeight: 19},
   markdownListRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  markdownBullet: { color: '#E0AE78', width: 10, fontSize: 12, lineHeight: 18 },
-  markdownNumber: { color: '#E0AE78', minWidth: 17, fontSize: 12.5, lineHeight: 18 },
+  markdownBullet: { color: '#E0AE78', width: 12, fontSize: 13, lineHeight: 23 },
+  markdownNumber: { color: '#E0AE78', minWidth: 18, fontSize: 13, lineHeight: 23 },
   settingsTitle: {color: COLORS.text, fontSize: 25, fontWeight: '600', letterSpacing: -.65, marginBottom: 23},
-  settingRow: {minHeight: 66, paddingVertical: 13, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: COLORS.line, flexDirection: 'row', alignItems: 'center', gap: 11},
+  settingRow: {minHeight: 68, paddingVertical: 14, paddingHorizontal: 8, borderRadius: 8, borderBottomWidth: 1, borderBottomColor: COLORS.line, flexDirection: 'row', alignItems: 'center', gap: 11},
   settingTitle: {color: COLORS.text, fontSize: 14, fontWeight: '600'},
-  settingDetail: {color: COLORS.muted, fontSize: 12.5, lineHeight: 18, marginTop: 5},
+  settingDetail: {color: COLORS.muted, fontSize: 13, lineHeight: 19, marginTop: 4},
   themeSetting: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: '#303030' },
   themeChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   themeChoice: { minHeight: 32, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 11, borderWidth: 1, borderColor: '#414141', borderRadius: 7, backgroundColor: '#252525' },
@@ -3670,7 +3701,7 @@ const rawStyles = StyleSheet.create({
   providerChoiceText: { color: '#D1D1D1', fontSize: 11 },
   providerFormStep: { color: '#D8AF82', fontSize: 11, fontWeight: '700', letterSpacing: 0.7, marginTop: 8, marginBottom: 3, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#3A3A3A' },
   providerFormHint: { color: '#949494', fontSize: 11, lineHeight: 14, marginVertical: 4 },
-  providerInput: { minHeight: 34, borderWidth: 1, borderColor: '#414141', backgroundColor: '#1B1B1B', borderRadius: 6, paddingHorizontal: 9, paddingVertical: 7, color: '#EFEFEF', fontSize: 12, marginTop: -4 },
+  providerInput: { minHeight: 38, borderWidth: 1, borderColor: '#414141', backgroundColor: '#1B1B1B', borderRadius: 9, paddingHorizontal: 11, paddingVertical: 8, color: '#EFEFEF', fontSize: 12, marginTop: -4 },
   apiKeyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   apiKeyInput: { flex: 1 },
   apiKeyToggle: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 10, marginTop: -4, borderWidth: 1, borderColor: '#414141', borderRadius: 6 },
