@@ -24,6 +24,26 @@ struct OmiApp: App {
   }
 }
 
+// The borderless companion needs keyboard focus without activating Omi's main window.
+final class OmiMiniPanel: NSPanel {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command,
+       let editor = firstResponder as? NSTextView, editor.isEditable {
+      switch event.charactersIgnoringModifiers?.lowercased() {
+      case "v": editor.pasteAsPlainText(nil); return true
+      case "c": editor.copy(nil); return true
+      case "x": editor.cut(nil); return true
+      case "a": editor.selectAll(nil); return true
+      default: break
+      }
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+}
+
 // MARK: - App Delegate
 
 class AppDelegate: NSObject, NSApplicationDelegate {
@@ -161,7 +181,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-    let panel = NSPanel(
+    let panel = OmiMiniPanel(
       contentRect: NSRect(x: screen.maxX - 210, y: screen.maxY - 230, width: 170, height: 170),
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
@@ -195,17 +215,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     guard let miniPanel else { return }
     miniPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     miniPanel.hidesOnDeactivate = false
-    let mainWindow = NSApp.windows.first(where: { $0.title == "Omi" })
-    let mainWindowIsOnScreen = mainWindow.map { $0.isVisible && !$0.isMiniaturized } ?? false
-    if omiIsActive && mainWindowIsOnScreen {
-      miniPanel.level = .normal
-      if let mainWindow {
-        miniPanel.order(.below, relativeTo: mainWindow.windowNumber)
-      }
-    } else {
-      miniPanel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
-      if miniPanel.isVisible { miniPanel.orderFrontRegardless() }
-    }
+    miniPanel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+    if miniPanel.isVisible { miniPanel.orderFrontRegardless() }
   }
 
   deinit {

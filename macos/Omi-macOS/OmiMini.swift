@@ -256,8 +256,11 @@ struct OmiDesktopBuddy: View {
         previewOpen = false
       }
     }
-    .task(id: showsComposer) {
-      if showsComposer { focused = true }
+    .onChange(of: showsComposer) { _, visible in
+      guard !visible, let panel = NSApp.windows.first(where: { $0 is OmiMiniPanel }) as? OmiMiniPanel else { return }
+      focused = false
+      panel.becomesKeyOnlyIfNeeded = true
+      if panel.isKeyWindow { panel.resignKey() }
     }
     .onChange(of: state.voice.revision) { _, _ in
       draft = state.voice.text
@@ -710,6 +713,12 @@ struct OmiDesktopBuddy: View {
         .textFieldStyle(.plain).font(.system(size: 14))
         .lineLimit(1...3).focused($focused)
         .accessibilityLabel("Message Omi Mini")
+        .task { @MainActor in
+          await Task.yield()
+          guard !Task.isCancelled, showsComposer else { return }
+          focusComposer()
+        }
+        .simultaneousGesture(TapGesture().onEnded { focusComposer() })
         .onSubmit(sendDraft)
       if !draft.isEmpty { copyButton("Copy draft", text: draft) }
       Button(action: sendDraft) {
@@ -880,6 +889,13 @@ struct OmiDesktopBuddy: View {
     .accessibilityLabel(title)
   }
 
+  private func focusComposer() {
+    guard let panel = NSApp.windows.first(where: { $0 is OmiMiniPanel }) as? OmiMiniPanel, panel.isVisible else { return }
+    panel.becomesKeyOnlyIfNeeded = false
+    if !panel.isKeyWindow { panel.makeKeyAndOrderFront(nil) }
+    focused = true
+  }
+
   private func showComposer() {
     optionsOpen = false
     if activeMic { store.send("stopDictation") }
@@ -887,7 +903,7 @@ struct OmiDesktopBuddy: View {
     expanded = true
     deliveryError = ""
     if state.reply?.text.isEmpty == false { readReplyID = state.reply?.id }
-    if !voiceBusy { focused = true }
+    if !voiceBusy { focusComposer() }
   }
 
   private func navigateToChat(_ chat: String?) {
