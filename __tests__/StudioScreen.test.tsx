@@ -20,7 +20,7 @@ async function mount(providers: ProviderConfig[] = []) {
   await act(async () => {
     renderer = ReactTestRenderer.create(
       <DesktopTheme.Provider value={palettes.dark}>
-        <StudioScreen workspace="" providers={providers} onChooseWorkspace={jest.fn()} onOpenChat={jest.fn()} onOpenSkyConfirm={jest.fn(async () => false)} />
+        <StudioScreen workspace="" providers={providers} onChooseWorkspace={jest.fn()} onOpenChat={jest.fn()} />
       </DesktopTheme.Provider>,
     );
   });
@@ -102,19 +102,10 @@ test('Front Desk requires review before saving and persists a confirmed booking 
   }
 });
 
-test('Live Desk opens normal Omi chat and does not show upstream licensing controls', async () => {
-  const onOpenChat = jest.fn();
-  let renderer!: ReactTestRenderer.ReactTestRenderer;
-  await act(async () => { renderer = ReactTestRenderer.create(
-    <DesktopTheme.Provider value={palettes.dark}>
-      <StudioScreen workspace="" providers={[]} onChooseWorkspace={jest.fn()} onOpenChat={onOpenChat} onOpenSkyConfirm={jest.fn(async () => false)} />
-    </DesktopTheme.Provider>,
-  ); });
+test('does not show Live Desk or OpenSky desktop control UI', async () => {
+  const renderer = await mount();
   try {
-    await pressText(renderer, 'Live Desk');
-    expect(hasRenderedText(renderer, 'Open upstream source and license')).toBe(false);
-    await fill(renderer, 'What should Omi help with?', 'Open Calculator and show me 8 × 7');
-    await pressText(renderer, 'Continue as a normal Omi chat');
-    expect(onOpenChat).toHaveBeenCalledWith('Open Calculator and show me 8 × 7');
+    expect(hasRenderedText(renderer, 'Live Desk')).toBe(false);
+    expect(hasRenderedText(renderer, 'Start local desktop task')).toBe(false);
   } finally { await act(async () => renderer.unmount()); }
 });

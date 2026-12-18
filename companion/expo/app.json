@@ -1,23 +1,47 @@
 {
   "expo": {
-    "name": "Omi Companion",
+    "name": "Omi",
     "slug": "omi-companion",
     "version": "0.0.1",
     "icon": "../../assets/omi-app-icon.png",
-    "platforms": ["android", "ios"],
+    "platforms": [
+      "android",
+      "ios"
+    ],
     "userInterfaceStyle": "dark",
     "android": {
-      "package": "com.omi.companion",
+      "package": "com.omi_app",
       "blockedPermissions": [
-        "android.permission.RECORD_AUDIO",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "plugins": [
-      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
-      ["expo-camera", { "recordAudioAndroid": false }]
-    ]
+      "./withOmiSigning",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-secure-store",
+      "expo-audio"
+    ],
+    "ios": {
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Choose photos to share in an Omi chat.",
+        "NSCameraUsageDescription": "Take chat photos or scan a Mac pairing code.",
+        "NSMicrophoneUsageDescription": "Record a message for transcription by your selected connection."
+      }
+    }
   }
 }

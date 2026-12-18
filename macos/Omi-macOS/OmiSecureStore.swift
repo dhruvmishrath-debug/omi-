@@ -6,6 +6,7 @@ import ServiceManagement
 import UserNotifications
 import ApplicationServices
 import CoreGraphics
+import ScreenCaptureKit
 import PDFKit
 import UniformTypeIdentifiers
 import ImageIO
@@ -24,9 +25,6 @@ class OmiSecureStore: NSObject {
   private static let mirrorQueue = DispatchQueue(label: "omi.androidMirror")
   private static let codingProcessLock = NSLock()
   private static var codingProcess: Process?
-  private static let openSkyLock = NSLock()
-  private static var openSkyProcess: Process?
-  private static var openSkyInput: FileHandle?
   private static var clipboardPasteTargetEnabled = false
 
   private static func launchCodingProcess(_ process: Process) throws {
@@ -48,12 +46,6 @@ class OmiSecureStore: NSObject {
     if let process = Self.codingProcess, process.isRunning { process.terminate() }
     Self.codingProcessLock.unlock()
     resolve(true)
-  }
-
-  private static func openSkyEvent(_ object: [String: Any]) {
-    DispatchQueue.main.async {
-      NotificationCenter.default.post(name: Notification.Name("OmiOpenSkyEvent"), object: nil, userInfo: object)
-    }
   }
 
   static func setClipboardPasteTargetEnabled(_ enabled: Bool) {
@@ -121,404 +113,84 @@ class OmiSecureStore: NSObject {
     return [OmiAttachment.describe(url)]
   }
 
-  /// Execute desktop input in Omi's own permissioned process. The bundled
-  /// Python environment is only the planner; macOS treats it as a different
-  /// TCC client and does not inherit Omi's Accessibility grant.
-  private static func handleOpenSkyOutput(_ event: [String: Any], process: Process) {
-    guard event["type"] as? String == "native_action" else {
-      openSkyEvent(event)
-      return
-    }
-    let request = preparePointerAction(event, process: process)
-    let response = DispatchQueue.main.sync { performOpenSkyAction(request) }
-    openSkyLock.lock()
-    defer { openSkyLock.unlock() }
-    guard openSkyProcess === process, process.isRunning, let openSkyInput,
-          let data = try? JSONSerialization.data(withJSONObject: response) else { return }
-    try? openSkyInput.write(contentsOf: data + Data([0x0A]))
+  private static func desktopAccess() -> (screen: Bool, input: Bool) {
+    (CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() && CGPreflightPostEventAccess())
   }
 
-  // The runner reads responses serially on a worker queue. Keep frame delays
-  // here so Stop and the chat window remain responsive during pointer motion.
-  private static func preparePointerAction(_ event: [String: Any], process: Process) -> [String: Any] {
-    guard var args = event["args"] as? [String: Any], let action = event["action"] as? String,
-          ["move", "click", "right_click", "double_click", "drag", "scroll"].contains(action) ||
-          (action == "post_event" && ["mouse_move", "mouse_down", "scroll"].contains(args["kind"] as? String ?? "")),
-          let x = (args["x"] as? NSNumber)?.doubleValue, let y = (args["y"] as? NSNumber)?.doubleValue,
-          x.isFinite, y.isFinite, abs(x) < 100000, abs(y) < 100000,
-          let start = CGEvent(source: nil)?.location,
-          let pid = DispatchQueue.main.sync(execute: { NSWorkspace.shared.frontmostApplication?.processIdentifier }) else { return event }
-    var request = event
-    if args["targetPID"] == nil { args["targetPID"] = pid }
-    request["args"] = args
-    let distance = hypot(x - start.x, y - start.y)
-    let frames = distance < 6 ? 0 : min(20, 6 + Int(distance / 65))
-    for frame in 0..<frames {
-      let t = Double(frame + 1) / Double(frames)
-      let eased = t * t * (3 - 2 * t)
-      var point = args
-      point["x"] = start.x + (x - start.x) * eased
-      point["y"] = start.y + (y - start.y) * eased
-      let ok = DispatchQueue.main.sync {
-        performOpenSkyAction(["action": "move", "args": point])["ok"] as? Bool == true
-      }
-      if !ok || !process.isRunning {
-        request["action"] = "cancelled"
-        return request
-      }
-      Thread.sleep(forTimeInterval: 0.014)
-    }
-    return request
+  private static func sendPointerEvent(_ type: CGEventType, at point: CGPoint, button: CGMouseButton = .left, flags: CGEventFlags = []) -> Bool {
+    guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return false }
+    if type == .mouseMoved && CGWarpMouseCursorPosition(point) != .success { return false }
+    event.flags = flags
+    event.post(tap: .cghidEventTap)
+    return true
   }
 
-  private static func performOpenSkyAction(_ event: [String: Any]) -> [String: Any] {
-    let identifier = event["id"] ?? NSNull()
-    func result(_ value: String) -> [String: Any] { ["type": "native_result", "id": identifier, "ok": true, "result": value] }
-    func failure(_ message: String) -> [String: Any] { ["type": "native_result", "id": identifier, "ok": false, "error": message] }
-    guard let action = event["action"] as? String, let args = event["args"] as? [String: Any] else {
-      return failure("Omi received an invalid desktop action.")
+  // Only run from the local settings button. Do not click, type, save a frame,
+  // start a model or change access for a chat session.
+  @MainActor private static func checkPointer() async -> String {
+    guard NSEvent.pressedMouseButtons == 0, let origin = CGEvent(source: nil)?.location else { return "Retry" }
+    let target = [12.0, -12.0].map { CGPoint(x: origin.x + $0, y: origin.y) }
+      .first { point in NSScreen.screens.contains { screen in
+        guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+        let bounds = CGDisplayBounds(id.uint32Value)
+        return bounds.contains(origin) && bounds.contains(point)
+      } }
+    func reached(_ point: CGPoint) -> Bool {
+      guard let current = CGEvent(source: nil)?.location else { return false }
+      return hypot(current.x - point.x, current.y - point.y) <= 1.5
     }
-    if action == "frontmost" {
-      let app = NSWorkspace.shared.frontmostApplication
-      return ["type": "native_result", "id": identifier, "ok": true, "result": app?.localizedName ?? "", "pid": app?.processIdentifier ?? -1]
-    }
-    if action == "cursor" {
-      guard let cursor = CGEvent(source: nil)?.location else { return failure("Omi could not read the pointer position.") }
-      return ["type": "native_result", "id": identifier, "ok": true, "result": "cursor", "x": cursor.x, "y": cursor.y]
-    }
-    guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
-      return failure("Allow Omi under System Settings → Privacy & Security → Accessibility, then restart Omi once.")
-    }
-    guard let frontmost = NSWorkspace.shared.frontmostApplication,
-          frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-          frontmost.bundleIdentifier != Bundle.main.bundleIdentifier else {
-      return failure("Open the target app first. Omi will not type or click inside its own chat window.")
-    }
-    let pid = frontmost.processIdentifier
-    if let expected = args["targetPID"] as? NSNumber, expected.int32Value != pid {
-      return failure("The active app changed. Omi stopped the search.")
-    }
-    func point() -> CGPoint? {
-      guard let x = (args["x"] as? NSNumber)?.doubleValue,
-            let y = (args["y"] as? NSNumber)?.doubleValue,
-            x.isFinite, y.isFinite, abs(x) < 100_000, abs(y) < 100_000 else { return nil }
-      return CGPoint(x: x, y: y)
-    }
-    func pointerFrame(_ point: CGPoint, pulse: Bool = false) {
-      NotificationCenter.default.post(name: Notification.Name("OmiPointerFrame"), object: NSValue(point: point), userInfo: ["pulse": pulse])
-    }
-    func postMouse(_ type: CGEventType, at location: CGPoint, button: CGMouseButton = .left, flags: CGEventFlags = []) -> Bool {
-      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: button) else { return false }
-      // Post at the HID tap so the normal macOS cursor visibly follows Omi's
-      // action, just as it does for a real mouse.
-      if type == .mouseMoved && CGWarpMouseCursorPosition(location) != .success { return false }
-      event.flags = flags
-      event.post(tap: .cghidEventTap)
-      if type != .leftMouseUp && type != .rightMouseUp && type != .otherMouseUp {
-        pointerFrame(location, pulse: type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown)
-      }
-      return true
-    }
-    func keyCode(_ raw: String) -> CGKeyCode? {
-      let key = raw.lowercased().replacingOccurrences(of: " ", with: "")
-      let codes: [String: CGKeyCode] = [
-        "a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,
-        "q":12,"w":13,"e":14,"r":15,"y":16,"t":17,"1":18,"2":19,"3":20,"4":21,"6":22,"5":23,
-        "=":24,"9":25,"7":26,"-":27,"8":28,"0":29,"]":30,"o":31,"u":32,"[":33,"i":34,"p":35,
-        "enter":36,"return":36,"l":37,"j":38,"'":39,"k":40,";":41,"\\":42,",":43,"/":44,
-        "n":45,"m":46,".":47,"tab":48,"space":49,"`":50,"delete":51,"backspace":51,"esc":53,"escape":53,
-        "command":55,"cmd":55,"shift":56,"capslock":57,"option":58,"alt":58,"ctrl":59,"control":59,
-        "right":124,"left":123,"down":125,"up":126,"home":115,"end":119,"pageup":116,"pagedown":121,
-        "forwarddelete":117,"f1":122,"f2":120,"f3":99,"f4":118,"f5":96,"f6":97,"f7":98,"f8":100,"f9":101,"f10":109,"f11":103,"f12":111
-      ]
-      return codes[key]
-    }
-    func modifierFlags(_ keys: [String]) -> CGEventFlags {
-      var flags: CGEventFlags = []
-      for key in keys.map({ $0.lowercased() }) {
-        switch key {
-        case "command", "cmd", "mod", "primary": flags.insert(.maskCommand)
-        case "shift": flags.insert(.maskShift)
-        case "option", "alt": flags.insert(.maskAlternate)
-        case "control", "ctrl": flags.insert(.maskControl)
-        default: break
-        }
-      }
-      return flags
-    }
-    func postKey(_ code: CGKeyCode, down: Bool, flags: CGEventFlags) -> Bool {
-      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-            let key = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return false }
-      key.flags = flags
-      key.post(tap: .cghidEventTap)
-      return true
-    }
-    switch action {
-    case "focused_field":
-      // Cmd-L focuses browser chrome. Only click a verified editable field.
-      let app = AXUIElementCreateApplication(pid)
-      AXUIElementSetMessagingTimeout(app, 0.25)
-      func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-        return value
-      }
-      guard let raw = attribute(app, kAXFocusedUIElementAttribute),
-            CFGetTypeID(raw) == AXUIElementGetTypeID() else { return result("keyboard") }
-      let field = raw as! AXUIElement
-      guard let role = attribute(field, kAXRoleAttribute) as? String,
-            ["AXTextField", "AXComboBox", "AXSearchField"].contains(role),
-            let pos = attribute(field, kAXPositionAttribute), CFGetTypeID(pos) == AXValueGetTypeID(),
-            let size = attribute(field, kAXSizeAttribute), CFGetTypeID(size) == AXValueGetTypeID() else { return result("keyboard") }
-      var origin = CGPoint.zero
-      var bounds = CGSize.zero
-      guard AXValueGetValue(pos as! AXValue, .cgPoint, &origin),
-            AXValueGetValue(size as! AXValue, .cgSize, &bounds), bounds.width > 0, bounds.height > 0 else { return result("keyboard") }
-      let center = CGPoint(x: origin.x + bounds.width / 2, y: origin.y + bounds.height / 2)
-      var hit: AXUIElement?
-      guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(center.x), Float(center.y), &hit) == .success,
-            let hit, CFEqual(hit, field) else { return result("keyboard") }
-      return ["type": "native_result", "id": identifier, "ok": true, "result": "field", "x": center.x, "y": center.y]
-    case "move", "click", "double_click", "right_click":
-      guard let location = point() else { return failure("The pointer coordinates were invalid.") }
-      guard postMouse(.mouseMoved, at: location) else { return failure("The target app changed before Omi moved the cursor.") }
-      if action != "move" {
-        let button: CGMouseButton = action == "right_click" ? .right : .left
-        let downType: CGEventType = button == .right ? .rightMouseDown : .leftMouseDown
-        let upType: CGEventType = button == .right ? .rightMouseUp : .leftMouseUp
-        let count = min(max((args["clicks"] as? NSNumber)?.intValue ?? (action == "double_click" ? 2 : 1), 1), 3)
-        for _ in 1...count {
-          guard postMouse(downType, at: location, button: button), postMouse(upType, at: location, button: button) else {
-            return failure("The target app changed before Omi completed the click.")
+    guard let target, sendPointerEvent(.mouseMoved, at: target) else { return "Failed" }
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    // Do not fight a user who has already moved the pointer.
+    guard reached(target), NSEvent.pressedMouseButtons == 0 else { return "Retry" }
+    guard sendPointerEvent(.mouseMoved, at: origin) else { return "Failed" }
+    try? await Task.sleep(nanoseconds: 80_000_000)
+    return reached(origin) ? "Passed" : "Retry"
+  }
+
+  @objc(testDesktopAccess:rejecter:)
+  func testDesktopAccess(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    Task { @MainActor in
+      let access = Self.desktopAccess()
+      var screen = "Permission required"
+      if access.screen {
+        screen = "Failed"
+        do {
+          let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+          if let display = content.displays.first {
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let config = SCStreamConfiguration()
+            config.width = 64
+            config.height = 64
+            let frame = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            if frame.width > 0 && frame.height > 0 { screen = "Passed" }
           }
-          Thread.sleep(forTimeInterval: 0.06)
-        }
+        } catch { screen = "Failed" }
       }
-      return result(action == "move" ? "Moved the visible cursor." : "Clicked the target app.")
-    case "drag":
-      guard let start = point(), let endX = (args["x2"] as? NSNumber)?.doubleValue,
-            let endY = (args["y2"] as? NSNumber)?.doubleValue, endX.isFinite, endY.isFinite else {
-        return failure("The drag coordinates were invalid.")
-      }
-      let end = CGPoint(x: endX, y: endY)
-      guard postMouse(.mouseMoved, at: start), postMouse(.leftMouseDown, at: start) else { return failure("The target app changed before Omi started dragging.") }
-      for step in 1...12 {
-        let t = CGFloat(step) / 12
-        let next = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-        guard postMouse(.leftMouseDragged, at: next) else { return failure("The target app changed during the drag.") }
-        Thread.sleep(forTimeInterval: 0.012)
-      }
-      guard postMouse(.leftMouseUp, at: end) else { return failure("Omi could not release the mouse button.") }
-      return result("Dragged across the target app.")
-    case "scroll":
-      guard let location = point(), let amount = (args["amount"] as? NSNumber)?.intValue,
-            let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(max(-100, min(100, amount))), wheel2: 0, wheel3: 0),
-            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return failure("Omi could not scroll the target app.") }
-      pointerFrame(location, pulse: true)
-      event.location = location
-      event.post(tap: .cghidEventTap)
-      return result("Scrolled the target app.")
-    case "type_text":
-      guard let text = args["text"] as? String, text.utf16.count <= 10_000 else { return failure("The text was invalid or too long.") }
-      let units = Array(text.utf16)
-      for start in stride(from: 0, to: units.count, by: 20) {
-        let chunk = Array(units[start..<min(start + 20, units.count)])
-        var delivered = true
-        chunk.withUnsafeBufferPointer { buffer in
-          for down in [true, false] {
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                  let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { delivered = false; return }
-            key.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
-            key.post(tap: .cghidEventTap)
-          }
-        }
-        guard delivered else { return failure("The target app changed while Omi was typing.") }
-      }
-      return result("Typed text into the focused field.")
-    case "press":
-      guard let keys = args["keys"] as? [String], !keys.isEmpty,
-            let mainKey = keys.last(where: { !["command", "cmd", "mod", "primary", "shift", "option", "alt", "control", "ctrl"].contains($0.lowercased()) }),
-            let code = keyCode(mainKey) else { return failure("Omi does not recognize that keyboard shortcut.") }
-      let flags = modifierFlags(keys)
-      guard postKey(code, down: true, flags: flags), postKey(code, down: false, flags: flags) else { return failure("The target app changed before Omi pressed the key.") }
-      return result("Pressed the key in the target app.")
-    case "post_event":
-      guard let kind = args["kind"] as? String else { return failure("The native input event was invalid.") }
-      let flags = CGEventFlags(rawValue: UInt64((args["flags"] as? NSNumber)?.intValue ?? 0))
-      if kind == "unicode", let text = args["text"] as? String {
-        return performOpenSkyAction(["id": identifier, "action": "type_text", "args": ["text": text]])
-      }
-      if kind == "key_down" || kind == "key_up" {
-        let rawCode = (args["keycode"] as? NSNumber)?.intValue
-        guard let code = rawCode.flatMap({ (0...255).contains($0) ? CGKeyCode($0) : nil })
-                ?? (args["key"] as? String).flatMap(keyCode),
-              postKey(code, down: kind == "key_down", flags: flags) else {
-          return failure("The keyboard event could not be delivered to the target app.")
-        }
-        return result("Delivered a keyboard event to the target app.")
-      }
-      if ["mouse_move", "mouse_down", "mouse_up", "mouse_drag"].contains(kind) {
-        let location = point() ?? (CGEvent(source: nil)?.location ?? .zero)
-        let rawButton = args["button"] as? String ?? "left"
-        let button: CGMouseButton = rawButton == "right" ? .right : rawButton == "middle" ? .center : .left
-        let type: CGEventType
-        switch kind {
-        case "mouse_move": type = .mouseMoved
-        case "mouse_down": type = button == .right ? .rightMouseDown : button == .center ? .otherMouseDown : .leftMouseDown
-        case "mouse_up": type = button == .right ? .rightMouseUp : button == .center ? .otherMouseUp : .leftMouseUp
-        default: type = button == .right ? .rightMouseDragged : button == .center ? .otherMouseDragged : .leftMouseDragged
-        }
-        guard postMouse(type, at: location, button: button, flags: flags) else { return failure("The target app changed before the mouse event.") }
-        return result("Delivered a visible mouse event to the target app.")
-      }
-      if kind == "scroll" {
-        guard let location = point(),
-              let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
-                                   wheel1: Int32((args["dy"] as? NSNumber)?.intValue ?? 0),
-                                   wheel2: Int32((args["dx"] as? NSNumber)?.intValue ?? 0), wheel3: 0),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return failure("Omi could not scroll the target app.") }
-        pointerFrame(location, pulse: true)
-        scroll.location = location
-        scroll.flags = flags
-        scroll.post(tap: .cghidEventTap)
-        return result("Scrolled the target app.")
-      }
-      return failure("Omi does not support this input event: \(kind).")
-    default:
-      return failure("Omi does not support the requested native action: \(action).")
+      let mouse = access.input ? await Self.checkPointer() : "Permission required"
+      resolve(["screen": screen, "mouse": mouse])
     }
   }
 
-  private static func openSkyRuntimeDirectory() -> URL {
-    let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    return base.appendingPathComponent("Omi/OpenSky", isDirectory: true)
-  }
-
-  private static func openSkyVenvURL(_ version: String) -> URL {
-    openSkyRuntimeDirectory().appendingPathComponent("venv-\(version)", isDirectory: true)
-  }
-
-  private static func openSkySourceDirectory() -> URL? {
-    if let resources = Bundle.main.resourceURL {
-      for name in ["src", "opensky-src"] {
-        let bundled = resources.appendingPathComponent(name, isDirectory: true)
-        if FileManager.default.fileExists(atPath: bundled.appendingPathComponent("opensky/__init__.py").path) { return bundled }
-      }
-    }
-    let candidates = [
-      URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("vendor/opensky/src"),
-      URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop/omi--main/vendor/opensky/src"),
-    ]
-    return candidates.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("opensky/__init__.py").path) }
-  }
-
-  private static func freefallRootDirectory() -> URL? {
-    if let resources = Bundle.main.resourceURL {
-      // Xcode copies folder references using the source folder's basename, so
-      // the built app may contain Resources/freefall rather than
-      // Resources/freefall-root. Accept both layouts used by local builds.
-      for name in ["freefall-root", "freefall"] {
-        let bundled = resources.appendingPathComponent(name, isDirectory: true)
-        if FileManager.default.fileExists(atPath: bundled.appendingPathComponent("src/freefall/__init__.py").path) { return bundled }
-      }
-    }
-    let candidates = [
-      URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("vendor/freefall", isDirectory: true),
-      URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop/omi--main/vendor/freefall", isDirectory: true),
-    ]
-    return candidates.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("src/freefall/__init__.py").path) }
-  }
-
-  @objc(setupOpenSkyRuntime:rejecter:)
-  func setupOpenSkyRuntime(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-    DispatchQueue.global(qos: .userInitiated).async {
-      guard let source = Self.openSkySourceDirectory() else {
-        reject("opensky_source_missing", "Omi could not find its desktop-control files. Rebuild Omi from the updated project.", nil)
-        return
-      }
-      let candidates: [(String, String)] = [
-        ("/usr/local/bin/python3.15", "3.15"), ("/opt/homebrew/bin/python3.15", "3.15"),
-        ("/opt/homebrew/bin/python3.13", "3.13"), ("/usr/local/bin/python3.13", "3.13"),
-        ("/opt/homebrew/bin/python3.12", "3.12"), ("/usr/local/bin/python3.12", "3.12"),
-        ("/opt/homebrew/bin/python3.11", "3.11"), ("/usr/local/bin/python3.11", "3.11"),
-      ]
-      guard let (python, version) = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.0) }) else {
-        reject("opensky_python_missing", "Omi desktop control needs Python 3.10 or later. Install Python, then choose Set up again.", nil)
-        return
-      }
-      let runtime = Self.openSkyRuntimeDirectory()
-      let venvURL = Self.openSkyVenvURL(version)
-      let venvPython = venvURL.appendingPathComponent("bin/python3").path
-      do {
-        try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
-        if !FileManager.default.isExecutableFile(atPath: venvPython) {
-          Self.openSkyEvent(["type": "status", "text": "Creating an isolated Python \(version) environment…"])
-          try Self.runSetupCommand(python, ["-m", "venv", venvURL.path])
-        }
-        Self.openSkyEvent(["type": "status", "text": "Installing local screen-control libraries…"])
-        try Self.runSetupCommand(venvPython, ["-m", "pip", "install", "--disable-pip-version-check", "openai>=1.40", "mss>=9.0", "Pillow>=10.0", "pyautogui>=0.9.54", "pyperclip>=1.8", "pynput>=1.7.6", "keyring>=24"])
-        var flowReady = false
-        if let freefall = Self.freefallRootDirectory() {
-          Self.openSkyEvent(["type": "status", "text": "Preparing Omi’s second local desktop engine…"])
-          do {
-            try Self.runSetupCommand(venvPython, ["-m", "pip", "install", "--disable-pip-version-check", "-e", freefall.path])
-            try Data("ready".utf8).write(to: runtime.appendingPathComponent(".omi-flow-ready"), options: .atomic)
-            flowReady = true
-          } catch {
-            Self.openSkyEvent(["type": "status", "text": "The second desktop engine could not be prepared. The primary local engine is still available."])
-          }
-        }
-        try Data("ready".utf8).write(to: venvURL.appendingPathComponent(".omi-ready"), options: .atomic)
-        resolve(["ready": true, "flowReady": flowReady, "runtime": venvURL.path, "source": source.path, "python": version])
-      } catch {
-        reject("opensky_setup_failed", error.localizedDescription, error)
-      }
-    }
-  }
-
-  private static func runSetupCommand(_ executable: String, _ arguments: [String]) throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: executable)
-    process.arguments = arguments
-    var environment = ProcessInfo.processInfo.environment
-    environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-    process.environment = environment
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = output
-    try process.run()
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    guard process.terminationStatus == 0 else {
-      let detail = String(data: data, encoding: .utf8)?.suffix(1200) ?? ""
-      throw NSError(domain: "OmiOpenSky", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "Omi desktop-control setup failed: \(detail)"])
-    }
-  }
-
-  @objc(openSkyRuntimeStatus:rejecter:)
-  func openSkyRuntimeStatus(resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
-    let ready = ["3.15", "3.13", "3.12", "3.11"].contains { version in
-      let venv = Self.openSkyVenvURL(version)
-      return FileManager.default.isExecutableFile(atPath: venv.appendingPathComponent("bin/python3").path)
-        && FileManager.default.fileExists(atPath: venv.appendingPathComponent(".omi-ready").path)
-    } && Self.openSkySourceDirectory() != nil
-    resolve(ready)
-  }
-
-  @objc(freefallRuntimeStatus:rejecter:)
-  func freefallRuntimeStatus(resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
-    let ready = ["3.15", "3.13", "3.12", "3.11"].contains { version in
-      let venv = Self.openSkyVenvURL(version)
-      return FileManager.default.isExecutableFile(atPath: venv.appendingPathComponent("bin/python3").path)
-        && FileManager.default.fileExists(atPath: venv.appendingPathComponent(".omi-flow-ready").path)
-    } && Self.freefallRootDirectory() != nil
-    resolve(ready)
+  @objc(desktopPermissionStatus:rejecter:)
+  func desktopPermissionStatus(resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    let access = Self.desktopAccess()
+    resolve(["screen": access.screen, "input": access.input])
   }
 
   @objc(openDesktopPrivacySettings:resolver:rejecter:)
   func openDesktopPrivacySettings(_ pane: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
+      // Request access only after a click on the corresponding settings row.
+      let access = Self.desktopAccess()
+      if pane == "screen", !access.screen, CGRequestScreenCaptureAccess() {
+        resolve(true)
+        return
+      }
+      if pane == "input", !access.input, CGRequestPostEventAccess(), AXIsProcessTrusted() {
+        resolve(true)
+        return
+      }
       let anchor = pane == "screen" ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
       guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)"),
             NSWorkspace.shared.open(url) else {
@@ -527,151 +199,6 @@ class OmiSecureStore: NSObject {
       }
       resolve(true)
     }
-  }
-
-  @objc(startOpenSkyTask:baseUrl:model:engine:accessMode:resolver:rejecter:)
-  func startOpenSkyTask(_ prompt: String, baseUrl: String, model: String, engine: String, accessMode: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-    let host = URLComponents(string: baseUrl)?.host?.lowercased() ?? ""
-    guard host == "127.0.0.1" || host == "localhost" || host == "::1" else {
-      reject("opensky_local_only", "Omi desktop control currently uses local models only, so screen data cannot be sent to a cloud provider.", nil)
-      return
-    }
-    let runner = Bundle.main.url(forResource: "omi_opensky_runner", withExtension: "py")
-      ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("agent/omi_opensky_runner.py")
-    guard FileManager.default.isReadableFile(atPath: runner.path),
-      let source = Self.openSkySourceDirectory() else {
-      reject("opensky_source_missing", "Omi desktop-control files are not bundled in this build. Rebuild Omi from the updated project.", nil)
-      return
-    }
-    let readyVenv = ["3.15", "3.13", "3.12", "3.11"].map { Self.openSkyVenvURL($0) }
-      .first(where: { FileManager.default.fileExists(atPath: $0.appendingPathComponent(".omi-ready").path) })
-    let python = readyVenv?.appendingPathComponent("bin/python3").path ?? ""
-    guard FileManager.default.isExecutableFile(atPath: python) else {
-      reject("opensky_not_ready", "Set up desktop control in Omi first.", nil)
-      return
-    }
-    let normalizedEngine = engine == "flow" ? "flow" : "omi"
-    let flowIsReady = readyVenv.map { venv in
-      FileManager.default.fileExists(atPath: venv.appendingPathComponent(".omi-flow-ready").path)
-    } ?? false
-    if normalizedEngine == "flow" && !flowIsReady {
-      reject("flow_not_ready", "Set up Omi’s second desktop engine in Settings → Computer Use first.", nil)
-      return
-    }
-    Self.openSkyLock.lock()
-    if let current = Self.openSkyProcess, current.isRunning {
-      Self.openSkyLock.unlock()
-      reject("opensky_busy", "An Omi desktop task is already running.", nil)
-      return
-    }
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: python)
-    process.arguments = [runner.path]
-    var environment = ProcessInfo.processInfo.environment
-    environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-    environment["PYTHONUNBUFFERED"] = "1"
-      environment["OMI_OPENSKY_SOURCE"] = source.path
-      environment["OMI_FREEFALL_SOURCE"] = Self.freefallRootDirectory()?.appendingPathComponent("src", isDirectory: true).path ?? ""
-    process.environment = environment
-    process.currentDirectoryURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-    let input = Pipe()
-    let output = Pipe()
-    process.standardInput = input
-    process.standardOutput = output
-    process.standardError = output
-    do {
-      try process.run()
-      Self.openSkyProcess = process
-      Self.openSkyInput = input.fileHandleForWriting
-      let normalizedAccessMode = ["ask-every-time", "ask-sensitive", "full-access"].contains(accessMode) ? accessMode : "ask-sensitive"
-      let configuration = try JSONSerialization.data(withJSONObject: [
-        "prompt": prompt, "base_url": baseUrl, "model": model, "engine": normalizedEngine,
-        "access_mode": normalizedAccessMode,
-        "screen_capture_allowed": CGPreflightScreenCaptureAccess(),
-        "input_allowed": AXIsProcessTrusted() && CGPreflightPostEventAccess(),
-      ])
-      try input.fileHandleForWriting.write(contentsOf: configuration + Data([0x0A]))
-      Self.openSkyEvent(["type": "pointerStart"])
-      Self.openSkyLock.unlock()
-      resolve(true)
-      DispatchQueue.global(qos: .userInitiated).async {
-        let handle = output.fileHandleForReading
-        var buffer = Data()
-        while true {
-          let chunk = handle.availableData
-          if chunk.isEmpty { break }
-          buffer.append(chunk)
-          while let newline = buffer.firstIndex(of: 0x0A) {
-            let line = buffer.prefix(upTo: newline)
-            buffer.removeSubrange(...newline)
-            guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
-            Self.handleOpenSkyOutput(event, process: process)
-          }
-        }
-        if !buffer.isEmpty, let event = try? JSONSerialization.jsonObject(with: buffer) as? [String: Any] { Self.handleOpenSkyOutput(event, process: process) }
-        process.waitUntilExit()
-        Self.openSkyLock.lock()
-        if Self.openSkyProcess === process {
-          Self.openSkyProcess = nil
-          Self.openSkyInput = nil
-          Self.openSkyEvent(["type": "pointerEnd"])
-        }
-        Self.openSkyLock.unlock()
-      }
-    } catch {
-      if process.isRunning { process.terminate() }
-      Self.openSkyProcess = nil
-      Self.openSkyInput = nil
-      Self.openSkyLock.unlock()
-      reject("opensky_launch_failed", error.localizedDescription, error)
-    }
-  }
-
-  @objc(respondOpenSkyConfirmation:resolver:rejecter:)
-  func respondOpenSkyConfirmation(_ allowed: Bool, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-    Self.openSkyLock.lock()
-    defer { Self.openSkyLock.unlock() }
-    do {
-      try Self.openSkyInput?.write(contentsOf: JSONSerialization.data(withJSONObject: ["type": "confirm", "allow": allowed]) + Data([0x0A]))
-      resolve(true)
-    } catch { reject("opensky_confirm_failed", error.localizedDescription, error) }
-  }
-
-  @objc(steerOpenSkyTask:resolver:rejecter:)
-  func steerOpenSkyTask(_ text: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
-    let instruction = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !instruction.isEmpty else {
-      reject("opensky_steer_empty", "Type an instruction for the running desktop task.", nil)
-      return
-    }
-    Self.openSkyLock.lock()
-    defer { Self.openSkyLock.unlock() }
-    guard let process = Self.openSkyProcess, process.isRunning, let input = Self.openSkyInput else {
-      reject("opensky_not_running", "There is no running desktop task to update.", nil)
-      return
-    }
-    do {
-      try input.write(contentsOf: JSONSerialization.data(withJSONObject: ["type": "steer", "text": instruction]) + Data([0x0A]))
-      resolve(true)
-    } catch { reject("opensky_steer_failed", error.localizedDescription, error) }
-  }
-
-  @objc(stopOpenSkyTask:rejecter:)
-  func stopOpenSkyTask(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-    Self.openSkyLock.lock()
-    let process = Self.openSkyProcess
-    let input = Self.openSkyInput
-    if let process, process.isRunning {
-      if let command = try? JSONSerialization.data(withJSONObject: ["type": "stop"]) {
-        try? input?.write(contentsOf: command + Data([0x0A]))
-      }
-      DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 1.0) {
-        if process.isRunning { process.terminate() }
-      }
-    }
-    Self.openSkyLock.unlock()
-    Self.openSkyEvent(["type": "status", "text": "Stopped by you"])
-    resolve(true)
   }
 
   @objc(phoneUpdates:rejecter:)
@@ -711,7 +238,7 @@ class OmiSecureStore: NSObject {
       let stdin = Pipe()
       let stdout = Pipe()
       process.executableURL = URL(fileURLWithPath: python)
-      process.arguments = ["-u", script.path, "--wireless", "--app-pipe", "--model=\(model)"]
+      process.arguments = ["-B", "-u", script.path, "--wireless", "--app-pipe", "--model=\(model)"]
       process.standardInput = stdin
       process.standardOutput = stdout
       process.standardError = FileHandle.nullDevice
@@ -1621,7 +1148,7 @@ class OmiSecureStore: NSObject {
         return
       }
       let python = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) ?? "/usr/bin/env"
-      var arguments = python == "/usr/bin/env" ? ["python3", "-u", script] : ["-u", script]
+      var arguments = python == "/usr/bin/env" ? ["python3", "-B", "-u", script] : ["-B", "-u", script]
       arguments += ["--provider", provider]
       if !model.isEmpty { arguments += ["--model", model] }
       if !baseUrl.isEmpty { arguments += ["--base-url", baseUrl] }

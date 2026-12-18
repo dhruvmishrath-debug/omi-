@@ -1,0 +1,2 @@
+// Share a machine-local signing identity between Debug and Release builds.
+#include? "Signing.local.xcconfig"

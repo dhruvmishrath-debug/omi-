@@ -87,14 +87,13 @@ Omi is designed around local control. You choose where project files live and wh
 
 ## Omi Studio
 
-Open **Studio** from the sidebar for three free demos and Live Desk:
+Open **Studio** from the sidebar for three free demos:
 
 - **Tiny Worlds** writes a short story locally with a configured Ollama or llama.cpp model. If no local model is configured or reachable, it uses offline story templates. Decorative scene art is included; AI image generation is not part of this free demo.
 - **Data Detective** reads a selected CSV on this Mac, computes basic summaries and charts locally, and can save a Markdown findings report into the selected workspace. It does not use a hosted agent or Python sandbox.
 - **Front Desk** demonstrates a sample business calendar. Appointment requests require confirmation and are saved in Omi’s local preferences; no real calendar or booking service is connected.
-- **Desktop control** offers two local engines in Settings → Computer Use. Both use the selected local vision model, keep screen data on this Mac, ask once per Omi session before ordinary control, and pause for sensitive actions. Tasks can be steered or stopped, and user mouse/keyboard input takes control. Only one engine can control input at a time. Setup creates an isolated Python environment and installs dependencies; source and license notices are kept under [`vendor/`](vendor/).
 
-The Tiny Worlds, Data Detective, and Front Desk demos make no hosted model or image-generation requests. Live Desk sends its task through normal Omi chat and follows the selected model. Local models use your Mac’s compute and may need a separate model download.
+The Tiny Worlds, Data Detective, and Front Desk demos make no hosted model or image-generation requests. Local models use your Mac’s compute and may need a separate model download.
 
 ## Downloads and platform status
 
@@ -158,6 +157,15 @@ Alternatively, open `macos/Omi.xcworkspace` in Xcode, choose the **Omi-macOS** s
 If Xcode cannot find Node, create `macos/.xcode.env.local` and set `NODE_BINARY` to the path returned by `command -v node`. This file is local configuration; do not commit it.
 
 ### Build with JavaScript bundled
+
+For repeated Mac builds, keep the same signing identity and bundle identifier so macOS can recognize Omi after an update. Set the certificate fingerprint in the ignored file `macos/Signing.local.xcconfig` on the build Mac.
+
+```xcconfig
+CODE_SIGN_STYLE[sdk=macosx*] = Manual
+CODE_SIGN_IDENTITY[sdk=macosx*] = YOUR_CODE_SIGNING_CERTIFICATE_SHA1
+```
+
+Use the same certificate for Debug and Release. Keep its private key in Keychain. A command line override such as `CODE_SIGN_IDENTITY=-` replaces this identity with an ad hoc signature. Check the installed identity with `codesign -d -r- /Applications/Omi.app`. For distribution, use your Apple signing and notarization workflow.
 
 To build a standalone Debug app bundle from Terminal:
 
@@ -480,3 +488,11 @@ Useful project links:
 ## License
 
 Omi is distributed under the [Apache License 2.0](LICENSE). See the license file for permissions, conditions, and limitations.
+
+### Google sign-in for local profiles
+
+On macOS open **Settings → Profile → Google account**. The system browser handles consent. Omi uses a loopback callback with PKCE and keeps the refresh token in Keychain. To configure another Mac for this build, place the inner `installed` object from the matching Google desktop OAuth download in `~/Library/Application Support/Omi/google-desktop.json` with mode 600. Never commit that file. Signing out clears the local session. Local chats remain accessible on the device.
+
+On Android use **Sign in with Google** in the native companion. Google Play services identifies the Android client configured locally in Omi’s ignored environment file by package `com.omi` and signing SHA-1 `04:A4:D5:36:4C:95:DE:95:69:B2:BE:B8:AC:DD:4B:DA:C7:69:13:03`. Check the installed build with `apksigner verify --print-certs`. Register a separate Android client for each additional signing certificate, including Play app signing. The native and Expo variants share this package and replace each other when installed with the same key. Expo Go lacks the native sign-in module. Use a native build with Google Play services.
+
+Signing in identifies a local profile. Pairing still requires the Mac pairing code. Google login does not enable remote access, synchronize conversations, or separate local histories.

@@ -90,14 +90,14 @@ class HostTest(unittest.TestCase):
         error.exception.close()
         self.host.allow_code = True
         self.assertIn("Code", self.request("/api/status", self.host.key)["modes"])
-        with patch("host.subprocess.run") as runner:
+        with patch("host.subprocess.Popen") as runner:
             runner.return_value.returncode = 0
-            runner.return_value.stdout = '{"text":"Workspace reply"}'
+            runner.return_value.communicate.return_value = ('{"text":"Workspace reply"}', "")
             for ui_mode, agent_mode in (("Plan", "companion-plan"), ("Code", "companion-code")):
                 response = self.request("/api/chat", self.host.key, {"mode": ui_mode, "prompt": "Work on the project"})
                 self.assertEqual(response["text"], "Workspace reply")
                 self.assertEqual(runner.call_args.args[0][2:], [agent_mode, str(self.host.workspace), "test-model"])
-                self.assertEqual(json.loads(runner.call_args.kwargs["input"])["prompt"], "Work on the project")
+                self.assertEqual(json.loads(runner.return_value.communicate.call_args.args[0])["prompt"], "Work on the project")
 
     def test_phone_activity_keeps_latest_draft_and_clears_on_disconnect(self):
         activity = Path(self.directory.name) / "activity.json"

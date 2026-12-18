@@ -2,7 +2,7 @@ import React from 'react';
 import { Alert, DeviceEventEmitter, NativeModules } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import App, { parseAppAction, parseComputerCommand, parseComputerCommands, parseWhatsAppDraft, parseWhatsAppSend } from '../App';
-import { askProvider, interpretLocalCommand, loadAutomations, loadLocalHistory, loadProviders, loadWorkspaces, OMI_LOCAL_MODEL, OMI_LOCAL_URL, saveLocalHistory, type ProviderConfig } from '../models';
+import { askProvider, getDefaultProvider, interpretLocalCommand, loadAutomations, loadLocalHistory, loadProviders, loadWorkspaces, OMI_LOCAL_MODEL, OMI_LOCAL_URL, saveLocalHistory, setDefaultProvider, type ProviderConfig } from '../models';
 
 jest.mock('../models', () => ({
   ...jest.requireActual('../models'),
@@ -12,6 +12,7 @@ jest.mock('../models', () => ({
   loadAutomations: jest.fn(async () => []),
   saveAutomations: jest.fn(async () => {}),
   getDefaultProvider: jest.fn(async () => 'test'),
+  setDefaultProvider: jest.fn(async () => {}),
   loadWorkspaces: jest.fn(async () => ['/tmp/my-project']),
   loadLocalHistory: jest.fn(),
   saveLocalHistory: jest.fn(async () => {}),
@@ -133,110 +134,109 @@ test('runs a translated local Mac action only after showing it for approval', as
   }
 });
 
-test('desktop control keeps a task active, accepts steering, saves its result, and remembers session approval', async () => {
-  const previousStore = NativeModules.OmiSecureStore;
-  const previousShortcuts = NativeModules.OmiShortcuts;
-  const startOpenSkyTask = jest.fn(async () => true);
-  const steerOpenSkyTask = jest.fn(async () => true);
+test.each([
+  ['open crome and search dhruvmishra.online', 'Google Chrome'],
+  ['open safary and search dhruvmishra.online', 'Safari'],
+] as const)('routes "%s" directly to the requested browser after approval', async (prompt, browser) => {
+  const previous = NativeModules.OmiSecureStore;
+  const openComputerTarget = jest.fn(async () => true);
   NativeModules.OmiSecureStore = {
-    getPreference: jest.fn(async key => key === 'desktopControlEnabled' ? 'true' : null),
-    openSkyRuntimeStatus: jest.fn(async () => true),
-    startOpenSkyTask,
-    steerOpenSkyTask,
-    stopOpenSkyTask: jest.fn(async () => true),
+    openComputerTarget,
   };
-  NativeModules.OmiShortcuts = { addListener: jest.fn(), removeListeners: jest.fn() };
-  jest.mocked(loadProviders).mockResolvedValueOnce([
-    { ...provider, kind: 'Ollama', model: 'qwen3.5:0.8b', baseUrl: 'http://127.0.0.1:11434' },
-  ]);
+  jest.mocked(loadProviders).mockResolvedValueOnce([]);
   const app = await mount();
   try {
-    await draft(app, 'Open Calculator and add 2 + 2');
+    await draft(app, prompt);
     await press(app, 'Send message');
-    expect(startOpenSkyTask).not.toHaveBeenCalled();
-    expect(app.root.findAll(node => node.props.children === 'Allow for this session').length).toBeGreaterThan(0);
+    await press(app, 'Cancel permission');
+    expect(openComputerTarget).not.toHaveBeenCalled();
+    await draft(app, prompt);
+    await press(app, 'Send message');
     await press(app, 'Allow permission');
-    expect(startOpenSkyTask).toHaveBeenCalledWith('Open Calculator and add 2 + 2', 'http://127.0.0.1:11434', 'qwen3.5:0.8b', 'omi', 'ask-every-time');
-    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Stop response').length).toBeGreaterThan(0);
-
-    await draft(app, 'Use the result shown in the calculator');
-    await press(app, 'Send instruction to Omi');
-    expect(steerOpenSkyTask).toHaveBeenCalledWith('Use the result shown in the calculator');
-    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Open Calculator and add 2 + 2']?.at(-1)).toMatchObject({ role: 'user', text: 'Use the result shown in the calculator' });
-
-    await act(async () => { DeviceEventEmitter.emit('OmiOpenSkyEvent', { type: 'finished', answer: 'The result is 4.' }); });
-    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Open Calculator and add 2 + 2']?.at(-1)).toMatchObject({ role: 'assistant', text: 'The result is 4.' });
-    expect(app.root.findAll(node => node.props.children === 'Desktop Allowed').length).toBeGreaterThan(0);
-
-    await draft(app, 'Open Calendar');
+    expect(openComputerTarget).toHaveBeenCalledWith(browser, 'https://www.google.com/search?q=dhruvmishra.online');
+    await press(app, 'Add to composer');
+    await press(app, 'Plan');
+    await draft(app, prompt);
     await press(app, 'Send message');
-    expect(startOpenSkyTask).toHaveBeenCalledTimes(2);
-    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Allow permission').length).toBe(0);
+    expect(openComputerTarget).toHaveBeenCalledTimes(1);
+    expect(askProvider).not.toHaveBeenCalled();
   } finally {
     await act(async () => app.unmount());
-    NativeModules.OmiSecureStore = previousStore;
-    NativeModules.OmiShortcuts = previousShortcuts;
+    NativeModules.OmiSecureStore = previous;
   }
 });
 
-test('uses the saved Omi Flow desktop engine when that local engine is ready', async () => {
-  const previousStore = NativeModules.OmiSecureStore;
-  const previousShortcuts = NativeModules.OmiShortcuts;
-  const startOpenSkyTask = jest.fn(async () => true);
+test('Full access runs direct Ask and Code searches without a prompt but still confirms calls', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  const openComputerTarget = jest.fn(async () => true);
   NativeModules.OmiSecureStore = {
-    getPreference: jest.fn(async key => key === 'desktopControlEnabled' ? 'true' : key === 'desktopEngine' ? 'flow' : null),
-    openSkyRuntimeStatus: jest.fn(async () => true),
-    freefallRuntimeStatus: jest.fn(async () => true),
-    startOpenSkyTask,
-    stopOpenSkyTask: jest.fn(async () => true),
+    openComputerTarget,
+    getPreference: jest.fn(async key => key === 'computerAccessMode' ? 'full-access' : null),
   };
-  NativeModules.OmiShortcuts = { addListener: jest.fn(), removeListeners: jest.fn() };
-  jest.mocked(loadProviders).mockResolvedValueOnce([
-    { ...provider, kind: 'Ollama', model: 'qwen3.5:0.8b', baseUrl: 'http://127.0.0.1:11434' },
-  ]);
   const app = await mount();
   try {
-    await draft(app, 'Open Calculator');
+    await draft(app, 'open safary and search Swift & macOS');
     await press(app, 'Send message');
-    await press(app, 'Allow permission');
-    expect(startOpenSkyTask).toHaveBeenCalledWith('Open Calculator', 'http://127.0.0.1:11434', 'qwen3.5:0.8b', 'flow', 'ask-every-time');
+    expect(openComputerTarget).toHaveBeenCalledWith('Safari', 'https://www.google.com/search?q=Swift%20%26%20macOS');
+    await press(app, 'Add to composer');
+    await press(app, 'Code');
+    await draft(app, 'open chrome and serch dhruvmishra.online');
+    await press(app, 'Send message');
+    expect(openComputerTarget).toHaveBeenCalledWith('Google Chrome', 'https://www.google.com/search?q=dhruvmishra.online');
+    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Allow permission')).toHaveLength(0);
+    expect(askProvider).not.toHaveBeenCalled();
+    await draft(app, 'FaceTime person@example.com');
+    await press(app, 'Send message');
+    await press(app, 'Cancel permission');
+    expect(openComputerTarget).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => app.unmount());
-    NativeModules.OmiSecureStore = previousStore;
-    NativeModules.OmiShortcuts = previousShortcuts;
+    NativeModules.OmiSecureStore = previous;
   }
 });
 
-test('saved Full access skips repeated desktop approvals and is passed to the local runner', async () => {
-  const previousStore = NativeModules.OmiSecureStore;
-  const previousShortcuts = NativeModules.OmiShortcuts;
-  const startOpenSkyTask = jest.fn(async () => true);
-  const respondOpenSkyConfirmation = jest.fn(async () => true);
-  NativeModules.OmiSecureStore = {
-    getPreference: jest.fn(async key => key === 'desktopControlEnabled' ? 'true' : key === 'computerAccessMode' ? 'full-access' : null),
-    openSkyRuntimeStatus: jest.fn(async () => true),
-    startOpenSkyTask,
-    respondOpenSkyConfirmation,
-    stopOpenSkyTask: jest.fn(async () => true),
-  };
-  NativeModules.OmiShortcuts = { addListener: jest.fn(), removeListeners: jest.fn() };
-  jest.mocked(loadProviders).mockResolvedValueOnce([
-    { ...provider, kind: 'Ollama', model: 'qwen3.5:0.8b', baseUrl: 'http://127.0.0.1:11434' },
-  ]);
+test('opens a link given after the browser name without starting screen control', () => {
+  expect(parseComputerCommands('open this link in safari dhruvmishra.online'))
+    .toEqual([{target: 'Safari', url: 'https://dhruvmishra.online'}]);
+  expect(parseComputerCommands('open link in chrome: https://example.org/hello?q=1'))
+    .toEqual([{target: 'Google Chrome', url: 'https://example.org/hello?q=1'}]);
+  expect(parseComputerCommands('open this link in safari javascript:alert(1)')).toEqual([]);
+});
+
+test('hides Screen & System Audio Recording, Accessibility, Test screen and mouse, and OpenSky runtime rows in Computer use', async () => {
   const app = await mount();
   try {
-    await draft(app, 'Open Calculator and add 2 plus 2');
-    await press(app, 'Send message');
-    expect(startOpenSkyTask).toHaveBeenCalledWith('Open Calculator and add 2 plus 2', 'http://127.0.0.1:11434', 'qwen3.5:0.8b', 'omi', 'full-access');
-    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Allow permission')).toHaveLength(0);
-
-    await act(async () => { DeviceEventEmitter.emit('OmiOpenSkyEvent', { type: 'confirm', text: 'Click Send' }); });
-    expect(respondOpenSkyConfirmation).toHaveBeenCalledWith(true);
-    expect(app.root.findAll(node => node.props.accessibilityLabel === 'Allow permission')).toHaveLength(0);
+    await press(app, 'Show sidebar');
+    await press(app, 'Settings');
+    await press(app, 'Computer use');
+    expect(app.root.findAll(child => child.props.children === 'Screen & System Audio Recording')).toHaveLength(0);
+    expect(app.root.findAll(child => child.props.children === 'Test screen and mouse')).toHaveLength(0);
+    expect(app.root.findAll(child => child.props.children === 'Desktop control runtime')).toHaveLength(0);
+    expect(app.root.findAll(child => child.props.children === 'Desktop engine')).toHaveLength(0);
+    expect(app.root.findAll(child => child.props.children === 'Allow desktop control in chat')).toHaveLength(0);
+    expect(app.root.findAll(child => child.props.children === 'Mac app controls').length).toBeGreaterThan(0);
   } finally {
     await act(async () => app.unmount());
-    NativeModules.OmiSecureStore = previousStore;
-    NativeModules.OmiShortcuts = previousShortcuts;
+  }
+});
+
+test('defaults to OpenCode CLI while keeping other configured models selectable', async () => {
+  jest.mocked(loadProviders).mockResolvedValueOnce([provider]);
+  jest.mocked(getDefaultProvider).mockResolvedValueOnce(null);
+  const app = await mount();
+  try {
+    expect(byLabel(app, 'Model: OpenCode CLI · default')).toBeDefined();
+    expect(app.root.findAll(node => typeof node.props.accessibilityLabel === 'string' && node.props.accessibilityLabel.startsWith('Desktop control '))).toHaveLength(0);
+    await press(app, 'Model: OpenCode CLI · default');
+    const menuItem = app.root.findAll(node => node.props.accessibilityRole === 'menuitem'
+      && typeof node.props.onPress === 'function'
+      && node.findAll(child => child.props.children === 'Test model · test').length > 0).at(-1);
+    expect(menuItem).toBeDefined();
+    await act(async () => menuItem!.props.onPress());
+    expect(setDefaultProvider).toHaveBeenCalledWith('test');
+    expect(byLabel(app, 'Model: Test model · test')).toBeDefined();
+  } finally {
+    await act(async () => app.unmount());
   }
 });
 
@@ -487,6 +487,11 @@ test('automations can be saved and run now through the selected model in read-on
   );
   expect(app.root.findAll(node => node.props.children === 'Read-only project report').length).toBeGreaterThan(0);
   await act(async () => app.unmount());
+});
+
+test('formats FaceTime phone and email URLs', () => {
+  expect(parseComputerCommand('call +1 (555) 123-4567')?.url).toBe('facetime://+15551234567');
+  expect(parseComputerCommand('call person@example.com')?.url).toBe('facetime://person@example.com');
 });
 
 test('FaceTime call requests require a valid destination and carry an explicit confirmation step', () => {
@@ -913,6 +918,75 @@ test('named WhatsApp sends and generic app commands require confirmation even in
     await press(app, 'Allow permission');
     expect(runAppAction).toHaveBeenCalledWith('Calculator', '7', '', '');
     expect(askProvider).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('a phone Mac-mode job executes a native app action and returns the real result', async () => {
+  const GoogleAccount = require('../companion/GoogleAccount') as typeof import('../companion/GoogleAccount');
+  const {GoogleSync} = require('../companion/GoogleSync') as typeof import('../companion/GoogleSync');
+  const previous = NativeModules.OmiSecureStore;
+  const openComputerTarget = jest.fn(async () => true);
+  NativeModules.OmiSecureStore = {
+    openComputerTarget,
+    getPreference: jest.fn(async key => key === 'computerAccessMode' ? 'ask-sensitive' : null),
+  };
+  jest.spyOn(GoogleAccount, 'useGoogleAccount').mockReturnValue({
+    profile: {id:'test-account',name:'Tester',email:'test@example.invalid'},busy:false,error:'',label:'Sign out',toggle:jest.fn(),
+  });
+  jest.spyOn(GoogleSync.prototype,'phoneSnapshots').mockResolvedValue([]);
+  jest.spyOn(GoogleSync.prototype,'publish').mockResolvedValue(undefined);
+  jest.spyOn(GoogleSync.prototype,'cancellation').mockResolvedValue(undefined);
+  jest.spyOn(GoogleSync.prototype,'next').mockResolvedValueOnce({
+    id:'job1', job:{state:'running',created:Date.now(),title:null,prompt:'open map',mode:'Code'},
+  }).mockResolvedValue(null);
+  const complete = jest.spyOn(GoogleSync.prototype,'complete').mockResolvedValue(undefined);
+  const app = await mount();
+  try {
+    await act(async () => {});
+    expect(openComputerTarget).toHaveBeenCalledWith('Maps','');
+    expect(askProvider).not.toHaveBeenCalled();
+    expect(complete).toHaveBeenCalledWith('job1',expect.objectContaining({prompt:'open map'}),expect.objectContaining({text:'Opened Maps.',error:false}));
+  } finally {
+    await act(async()=>app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test.each([
+  ['open Xcode', 'Xcode', ''],
+  ['open Safari and visit example.online', 'Safari', 'https://example.online'],
+  ['open YouTube Music in Safari', 'Safari', 'https://music.youtube.com'],
+])('runs %s locally', async (prompt, target, url) => {
+  const previous = NativeModules.OmiSecureStore;
+  const openComputerTarget = jest.fn(async () => true);
+  NativeModules.OmiSecureStore = {openComputerTarget};
+  jest.mocked(loadProviders).mockResolvedValueOnce([]);
+  const app = await mount();
+  try {
+    await draft(app, prompt);
+    await press(app, 'Send message');
+    await press(app, 'Allow permission');
+    expect(openComputerTarget).toHaveBeenCalledWith(target, url);
+  } finally {
+    await act(async () => app.unmount());
+    NativeModules.OmiSecureStore = previous;
+  }
+});
+
+test('sends unmatched compound requests to the approved chat provider', async () => {
+  const previous = NativeModules.OmiSecureStore;
+  NativeModules.OmiSecureStore = {};
+  jest.mocked(loadProviders).mockResolvedValueOnce([provider]);
+  jest.mocked(askProvider).mockResolvedValueOnce('Example reply');
+  const app = await mount();
+  try {
+    await draft(app, 'Open Safari, play “Example” on YouTube, and while it plays, show matching emails without changing anything.');
+    await press(app, 'Send message');
+    await press(app, 'Allow permission');
+    expect(askProvider).toHaveBeenCalled();
   } finally {
     await act(async () => app.unmount());
     NativeModules.OmiSecureStore = previous;

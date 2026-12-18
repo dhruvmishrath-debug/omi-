@@ -340,3 +340,31 @@ struct KhushiMascotAnimation: View {
     return (9 + index / 8, index % 8)
   }
 }
+
+/// All three 724-point cells share a palm line at y = 490.
+struct KhushiSeated: View {
+  static let palmOffset: CGFloat = 490.0 / 724 - 0.5
+  let reduceMotion: Bool
+  @State private var direction = 0
+
+  var body: some View {
+    GeometryReader { proxy in
+      let side = proxy.size.width
+      Image("KhushiSeated").resizable().interpolation(.high)
+        .frame(width: side * 3, height: side)
+        .offset(x: -side * CGFloat(direction + 1) + CGFloat(direction) * 0.012 * side)
+        .frame(width: side, height: side, alignment: .leading)
+        .clipped()
+    }
+    .task(id: reduceMotion) {
+      direction = 0
+      guard !reduceMotion else { return }
+      while !Task.isCancelled {
+        for (next, delay) in [(-1, 1400), (0, 1900), (1, 650), (0, 2100)] {
+          do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+          direction = next
+        }
+      }
+    }
+  }
+}

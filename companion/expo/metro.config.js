@@ -14,6 +14,8 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   // The shared screen lives outside the Expo package. Resolve its dependencies
   // with Expo's React and React Native versions instead of the desktop versions.
   const isSharedSource = context.originModulePath === sharedEntryPoint
+    || context.originModulePath === path.join(companionDirectory, 'GoogleAccount.ts')
+    || context.originModulePath === path.join(companionDirectory, 'GoogleSync.ts')
     || context.originModulePath.startsWith(assetsDirectory + path.sep);
   const isSharedDependency = isSharedSource && !moduleName.startsWith('.');
   const resolutionContext = isSharedDependency ? { ...context, originModulePath: entryPoint } : context;

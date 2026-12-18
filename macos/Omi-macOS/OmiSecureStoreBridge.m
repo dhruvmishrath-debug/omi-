@@ -48,14 +48,9 @@ RCT_EXTERN_METHOD(runOpenCode:(NSString *)prompt directory:(NSString *)directory
 RCT_EXTERN_METHOD(runOpenCodeWithFiles:(NSString *)prompt directory:(NSString *)directory model:(NSString *)model agent:(NSString *)agent files:(NSArray *)files progressID:(NSString *)progressID resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(runMyAgent:(NSString *)prompt directory:(NSString *)directory provider:(NSString *)provider model:(NSString *)model baseUrl:(NSString *)baseUrl apiKey:(NSString *)apiKey mode:(NSString *)mode progressID:(NSString *)progressID resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(cancelCodingTask:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(setupOpenSkyRuntime:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(openSkyRuntimeStatus:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(freefallRuntimeStatus:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(desktopPermissionStatus:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(testDesktopAccess:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(openDesktopPrivacySettings:(NSString *)pane resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(startOpenSkyTask:(NSString *)prompt baseUrl:(NSString *)baseUrl model:(NSString *)model engine:(NSString *)engine accessMode:(NSString *)accessMode resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(respondOpenSkyConfirmation:(BOOL)allowed resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(steerOpenSkyTask:(NSString *)text resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(stopOpenSkyTask:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end
 
 @interface RCT_EXTERN_MODULE(OmiVoice, RCTEventEmitter)
@@ -65,4 +60,9 @@ RCT_EXTERN_METHOD(stop:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejec
 
 @interface RCT_EXTERN_MODULE(OmiShortcuts, RCTEventEmitter)
 RCT_EXTERN_METHOD(updateMiniState:(NSDictionary *)state)
+RCT_EXTERN_METHOD(beginShortcutCapture:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
+@interface RCT_EXTERN_MODULE(OmiGoogle, NSObject)
+RCT_EXTERN_METHOD(account:(NSString *)action resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end

@@ -11,10 +11,6 @@
 		0A11A9E10000000000000003 /* host.py in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000004 /* host.py */; };
 		0A11A9E10000000000000005 /* wireless.py in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000006 /* wireless.py */; };
 		0A11A9E10000000000000007 /* workspace_chat.py in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000008 /* workspace_chat.py */; };
-		0A11A9E10000000000000009 /* omi_opensky_runner.py in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000010 /* omi_opensky_runner.py */; };
-		0A11A9E10000000000000011 /* opensky-src in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000012 /* opensky-src */; };
-		0A11A9E10000000000000013 /* OpenSky MIT License in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000014 /* OpenSky MIT License */; };
-		0A11A9E10000000000000015 /* freefall-root in Resources */ = {isa = PBXBuildFile; fileRef = 0A11A9E10000000000000016 /* freefall-root */; };
 		5142014D2437B4B30078DB4F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5142014C2437B4B30078DB4F /* AppDelegate.swift */; };
 		514201522437B4B40078DB4F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 514201512437B4B40078DB4F /* Assets.xcassets */; };
 		5142015B2437B4B30078DB4F /* OmiSecureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5142015D2437B4B30078DB4F /* OmiSecureStore.swift */; };
@@ -22,6 +18,7 @@
 		741FF003B5134DE3A1370001 /* OmiMini.swift in Sources */ = {isa = PBXBuildFile; fileRef = 741FF003B5134DE3A1370002 /* OmiMini.swift */; };
 		741FF003B5134DE3A1370003 /* OmiMascotAnimation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 741FF003B5134DE3A1370004 /* OmiMascotAnimation.swift */; };
 		A142015C2437B4B30078DB4F /* OmiVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A142015E2437B4B30078DB4F /* OmiVoice.swift */; };
+		F132095C2437B4B30078DB4F /* OmiGoogle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F132095E2437B4B30078DB4F /* OmiGoogle.swift */; };
 		A142016C2437B4B30078DB4F /* OmiShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A142016E2437B4B30078DB4F /* OmiShortcuts.swift */; };
 		AE99BC4DBCD63E0CD7EA24B5 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D56501ACD25275F9BC8AE01F /* PrivacyInfo.xcprivacy */; };
 		B4EF29F1FCA4A8C6227C6141 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D56501ACD25275F9BC8AE01F /* PrivacyInfo.xcprivacy */; };
@@ -29,14 +26,11 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		A56ECD4E420B4F31994F821B /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		0A11A9E10000000000000002 /* myagent.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; name = myagent.py; path = ../agent/myagent.py; sourceTree = SOURCE_ROOT; };
 		0A11A9E10000000000000004 /* host.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; name = host.py; path = ../companion/host.py; sourceTree = SOURCE_ROOT; };
 		0A11A9E10000000000000006 /* wireless.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; name = wireless.py; path = ../companion/wireless.py; sourceTree = SOURCE_ROOT; };
 		0A11A9E10000000000000008 /* workspace_chat.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; name = workspace_chat.py; path = ../companion/workspace_chat.py; sourceTree = SOURCE_ROOT; };
-		0A11A9E10000000000000010 /* omi_opensky_runner.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; name = omi_opensky_runner.py; path = ../agent/omi_opensky_runner.py; sourceTree = SOURCE_ROOT; };
-		0A11A9E10000000000000012 /* opensky-src */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "opensky-src"; path = ../vendor/opensky/src; sourceTree = SOURCE_ROOT; };
-		0A11A9E10000000000000014 /* OpenSky MIT License */ = {isa = PBXFileReference; lastKnownFileType = text; name = "OpenSky MIT License"; path = ../vendor/opensky/LICENSE; sourceTree = SOURCE_ROOT; };
-		0A11A9E10000000000000016 /* freefall-root */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "freefall-root"; path = ../vendor/freefall; sourceTree = SOURCE_ROOT; };
 		13B07F961A680F5B00A75B9A /* Omi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Omi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B990105495953EE90172BEA /* Pods-Omi-macOS.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Omi-macOS.debug.xcconfig"; path = "Target Support Files/Pods-Omi-macOS/Pods-Omi-macOS.debug.xcconfig"; sourceTree = "<group>"; };
 		514201492437B4B30078DB4F /* Omi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Omi.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -50,6 +44,7 @@
 		741FF003B5134DE3A1370004 /* OmiMascotAnimation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmiMascotAnimation.swift; sourceTree = "<group>"; };
 		98A6833C624BDF24F22BBAD5 /* Pods-Omi-macOS.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Omi-macOS.release.xcconfig"; path = "Target Support Files/Pods-Omi-macOS/Pods-Omi-macOS.release.xcconfig"; sourceTree = "<group>"; };
 		A142015E2437B4B30078DB4F /* OmiVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmiVoice.swift; sourceTree = "<group>"; };
+		F132095E2437B4B30078DB4F /* OmiGoogle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmiGoogle.swift; sourceTree = "<group>"; };
 		A142016E2437B4B30078DB4F /* OmiShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmiShortcuts.swift; sourceTree = "<group>"; };
 		CC2641CA3E3FC3BA9CDE8E16 /* libPods-Omi-macOS.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-Omi-macOS.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		D56501ACD25275F9BC8AE01F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -101,6 +96,7 @@
 				5142015D2437B4B30078DB4F /* OmiSecureStore.swift */,
 				5142015E2437B4B30078DB4F /* OmiSecureStoreBridge.m */,
 				A142015E2437B4B30078DB4F /* OmiVoice.swift */,
+				F132095E2437B4B30078DB4F /* OmiGoogle.swift */,
 				A142016E2437B4B30078DB4F /* OmiShortcuts.swift */,
 				741FF003B5134DE3A1370002 /* OmiMini.swift */,
 				741FF003B5134DE3A1370004 /* OmiMascotAnimation.swift */,
@@ -125,10 +121,7 @@
 				0A11A9E10000000000000004 /* host.py */,
 				0A11A9E10000000000000006 /* wireless.py */,
 				0A11A9E10000000000000008 /* workspace_chat.py */,
-				0A11A9E10000000000000010 /* omi_opensky_runner.py */,
-				0A11A9E10000000000000012 /* opensky-src */,
-				0A11A9E10000000000000014 /* OpenSky MIT License */,
-				0A11A9E10000000000000016 /* freefall-root */,
+				A56ECD4E420B4F31994F821B /* Signing.xcconfig */,
 				5142014A2437B4B30078DB4F /* Omi-macOS */,
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				83CBBA001A601CBA00E9B192 /* Products */,
@@ -244,10 +237,6 @@
 				0A11A9E10000000000000003 /* host.py in Resources */,
 				0A11A9E10000000000000005 /* wireless.py in Resources */,
 				0A11A9E10000000000000007 /* workspace_chat.py in Resources */,
-				0A11A9E10000000000000009 /* omi_opensky_runner.py in Resources */,
-				0A11A9E10000000000000011 /* opensky-src in Resources */,
-				0A11A9E10000000000000013 /* OpenSky MIT License in Resources */,
-				0A11A9E10000000000000015 /* freefall-root in Resources */,
 				514201522437B4B40078DB4F /* Assets.xcassets in Resources */,
 				AE99BC4DBCD63E0CD7EA24B5 /* PrivacyInfo.xcprivacy in Resources */,
 			);
@@ -372,6 +361,7 @@
 				5142015B2437B4B30078DB4F /* OmiSecureStore.swift in Sources */,
 				5142015C2437B4B30078DB4F /* OmiSecureStoreBridge.m in Sources */,
 				A142015C2437B4B30078DB4F /* OmiVoice.swift in Sources */,
+				F132095C2437B4B30078DB4F /* OmiGoogle.swift in Sources */,
 				A142016C2437B4B30078DB4F /* OmiShortcuts.swift in Sources */,
 				741FF003B5134DE3A1370001 /* OmiMini.swift in Sources */,
 				741FF003B5134DE3A1370003 /* OmiMascotAnimation.swift in Sources */,
@@ -472,6 +462,7 @@
 		};
 		83CBBA201A601CBA00E9B192 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A56ECD4E420B4F31994F821B /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
@@ -537,6 +528,7 @@
 		};
 		83CBBA211A601CBA00E9B192 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A56ECD4E420B4F31994F821B /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;

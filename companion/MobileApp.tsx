@@ -1,4 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import {GoogleSync, type RemoteRequest} from './GoogleSync';
+import {supportsGoogle, GoogleAccount, useGoogleAccount} from './GoogleAccount';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator, Alert, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable,
   ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
@@ -11,6 +13,7 @@ type Connection = {
   url: string; key: string; platform: string; model: string; screen: boolean;
   modes?: ChatMode[]; workspace?: string | null; activitySync?: boolean;
   wireless?: WirelessConnection;
+  google?: boolean;
 };
 type WirelessConnection = {
   url: string;
@@ -33,9 +36,11 @@ const modeDetails: Record<ChatMode, string> = {
   Code: 'Create and edit files in the shared folder',
 };
 
-async function request<T>(connection: Pick<Connection, 'url' | 'key' | 'wireless'>, path: string, body?: object): Promise<T> {
+async function request<T>(connection: Pick<Connection, 'url' | 'key' | 'wireless'>, path: string, body?: object, signal?: AbortSignal): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), path === '/api/chat' ? 125_000 : 7000);
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once:true});
+  const timeout = setTimeout(() => controller.abort(), path === '/api/chat' ? 125_000 : 15000);
   try {
     if (connection.wireless) return await connection.wireless.request(path, body, controller.signal) as T;
     const response = await fetch(connection.url + path, {
@@ -48,6 +53,7 @@ async function request<T>(connection: Pick<Connection, 'url' | 'key' | 'wireless
     if (!response.ok) throw new Error(result.error || 'The computer rejected the request.');
     return result as T;
   } catch (error) {
+    if (signal?.aborted) throw new Error('Stopped by you.');
     if (controller.signal.aborted) {
       throw new Error(path === '/api/status'
         ? 'No response from Omi on your Mac. Keep Omi open with a fresh “Pair a phone” QR, and connect both devices to the same Wi-Fi. QR pairing does not work over mobile data or across the internet yet.'
@@ -57,6 +63,7 @@ async function request<T>(connection: Pick<Connection, 'url' | 'key' | 'wireless
     throw error;
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -67,7 +74,15 @@ function hostAddress(value: string) {
   throw new Error('Enter the host’s HTTPS address or a localhost address for USB or simulator use.');
 }
 
-export default function MobileApp({ copyText, insets, wirelessConnect, PairingScanner }: MobileProps) {
+export default function MobileApp(props: MobileProps) {
+  const shared = useContext(GoogleAccount);
+  return shared ? <MobileContent {...props} account={shared} /> : <StandaloneMobile {...props} />;
+}
+function StandaloneMobile(props: MobileProps) {
+  const account = useGoogleAccount();
+  return <MobileContent {...props} account={account} />;
+}
+function MobileContent({copyText, insets, wirelessConnect, PairingScanner, account}: MobileProps & {account: ReturnType<typeof useGoogleAccount>}) {
   const [address, setAddress] = useState('');
   const [key, setKey] = useState('');
   const [code, setCode] = useState('');
@@ -90,6 +105,7 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
   const [screen, setScreen] = useState<'chat' | 'chats' | 'remote'>('chats');
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  const activeRequest = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<ChatMode>('Ask');
@@ -107,6 +123,57 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
   const currentConnection = useRef<Connection | null>(null);
   const activityRevision = useRef(Date.now());
   const messages = useRef<FlatList<ChatTurn>>(null);
+  useEffect(() => {
+    if (!account.profile?.id) {
+      if (currentConnection.current?.google) {
+        currentConnection.current = null;
+        setConnection(null);
+        setHistory(emptyHistory);
+        setTitle(null);
+      }
+      return;
+    }
+    const sync = new GoogleSync(account.profile.id);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const connect = async () => {
+      try {
+        const snapshot = await sync.snapshot();
+        if (!active) return;
+        const next: Connection = {
+          url: 'google-drive', key: '', platform: 'Mac', model: snapshot.model, screen: false, google: true,
+          modes: ['Ask', 'Plan', 'Code'], workspace: snapshot.workspace,
+          wireless: {
+            url: 'google-drive',
+            request: async (path, body, signal) => {
+              if (path === '/api/history') {
+                const latest = await sync.snapshot();
+                if(currentConnection.current?.google && currentConnection.current.workspace !== latest.workspace) {
+                  const updated = {...currentConnection.current, workspace: latest.workspace, model: latest.model};
+                  currentConnection.current = updated; setConnection(updated);
+                }
+                return latest.history;
+              }
+              if (path === '/api/chat') return sync.send(body as RemoteRequest, signal);
+              throw new Error('This action requires a local desktop connection.');
+            },
+          },
+        };
+        currentConnection.current = next;
+        setHistory(snapshot.history);
+        setConnection(next);
+        setError('');
+        setScreen('chats');
+      } catch (error) {
+        if (active) {
+          setError(error instanceof Error ? error.message : 'Google sync unavailable.');
+          timer = setTimeout(connect, 5000);
+        }
+      }
+    };
+    void connect();
+    return () => { active = false; clearTimeout(timer); };
+  }, [account.profile?.id]);
   useEffect(() => {
     if (!connection?.activitySync) return;
     const timer = setTimeout(() => {
@@ -195,12 +262,18 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
   const send = async (current: Connection, prompt: string) => {
     if (currentConnection.current !== current || sending.current) return;
     sending.current = true;
+    const controller = new AbortController();
+    const requestID = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    if (!current.google) controller.signal.addEventListener('abort', () => {
+      void request(current, '/api/stop', {requestID}).catch(() => {});
+    }, {once:true});
+    activeRequest.current = controller;
     setBusy(true);
     setError('');
     try {
-      const body = mode === 'Ask' ? { title, prompt } : { title, prompt, mode };
-      const reply = await request<{ title: string; text: string }>(current, '/api/chat', body);
-      if (currentConnection.current !== current) return;
+      const body = { title, prompt, mode, requestID };
+      const reply = await request<{ title: string; text: string }>(current, '/api/chat', body, controller.signal);
+      if (currentConnection.current !== current || controller.signal.aborted) return;
       setTitle(reply.title);
       setDraft('');
       setHistory(previous => ({
@@ -218,6 +291,7 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
     } catch (e) {
       if (currentConnection.current === current) setError(e instanceof Error ? e.message : 'Omi couldn’t send a reply.');
     } finally {
+      activeRequest.current = null;
       sending.current = false;
       setBusy(false);
     }
@@ -226,7 +300,7 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
   const submit = () => {
     const prompt = draft.trim();
     if (!connection || busy || !prompt) return;
-    if (mode === 'Code') {
+    if (mode === 'Code' && !connection.google) {
       Alert.alert('Edit workspace files?', `Omi can create and edit files in ${connection.workspace ?? 'the shared workspace'} for this task.`, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Run task', onPress: () => { void send(connection, prompt); } },
@@ -275,7 +349,7 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
   const turns = title && Object.hasOwn(history.conversations, title) ? history.conversations[title] : emptyTurns;
   const search = query.trim().toLowerCase();
   const chats = search ? history.tasks.filter(item => item.toLowerCase().includes(search)
-    || history.conversations[item]?.some(turn => turn.text.toLowerCase().includes(search))) : history.tasks;
+    || (Object.hasOwn(history.conversations, item) && history.conversations[item].some(turn => turn.text.toLowerCase().includes(search)))) : history.tasks;
   const modes = connection?.modes ?? ['Ask'];
   const openChat = (nextTitle: string | null) => {
     setTitle(nextTitle);
@@ -292,19 +366,34 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
       <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView
         style={styles.main}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? (insets?.top ?? 0) : 0}
-        enabled={Platform.OS === 'ios' || !!insets}>
-        <View style={styles.header}>
-          <View style={styles.brand}>
-            <Avatar />
-            <Text style={styles.title}>omi</Text>
+        enabled={Platform.OS === 'ios'}>
+        {Platform.OS === 'android' && supportsGoogle && account.profile ? (
+          <View style={styles.accountCard}>
+            {account.profile.photo ? <Image source={{uri:account.profile.photo}} style={styles.accountPhoto} /> : <Avatar />}
+            <View style={{flex:1,minWidth:0,gap:4}}>
+              <Text style={styles.accountName} numberOfLines={1}>{account.profile.name}</Text>
+              <View style={{flexDirection:'row',alignItems:'center',gap:6}}>
+                <View style={[styles.statusDot, connection && styles.online]} />
+                <Text style={styles.connectionText} numberOfLines={1}>{connection ? 'Mac connected' : 'Waiting for Mac'}</Text>
+              </View>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Sign out" onPress={account.toggle} disabled={account.busy} style={styles.accountAction}>
+              <Text style={{color:COLORS.secondary,fontSize:12,fontWeight:'600'}}>{account.label}</Text>
+            </Pressable>
           </View>
-          <View style={[styles.connection, connection ? styles.connectionOnline : styles.connectionOffline]}>
-            <View style={[styles.statusDot, connection && styles.online]} />
-            <Text numberOfLines={1} style={styles.connectionText}>{connection ? connection.platform + ' connected' : 'Connect to your computer'}</Text>
+        ) : (
+          <View style={styles.header}>
+            <View style={styles.brand}><Avatar/><Text style={styles.title}>Mac workspace</Text></View>
+            {Platform.OS === 'android' && supportsGoogle ? <Button label={account.label} onPress={account.toggle} disabled={account.busy} /> :
+              <View style={[styles.connection, connection ? styles.connectionOnline : styles.connectionOffline]}>
+                <View style={[styles.statusDot, connection && styles.online]} />
+                <Text numberOfLines={1} style={styles.connectionText}>{connection ? connection.platform + ' connected' : 'Connect'}</Text>
+              </View>}
           </View>
-        </View>
+        )}
+        {!!account.error && <Text style={[styles.error,styles.notice]}>{account.error}</Text>}
         {!!error && <View style={[styles.row, styles.notice]}>
           <Text accessibilityRole="alert" style={[styles.error, styles.grow]}>{error}</Text>
           <Button label="Dismiss" onPress={() => setError('')} />
@@ -312,8 +401,8 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
         {!connection ? (
           <ScrollView contentContainerStyle={styles.setup} keyboardShouldPersistTaps="handled">
             <Image source={mascot} style={styles.hero} />
-            <Text style={styles.welcomeTitle}>Pair this phone</Text>
-            {wirelessConnect && <View style={styles.pair}>
+            <Text style={styles.welcomeTitle}>{account.profile ? "Connecting to Omi" : "Pair this phone"}</Text>
+            {!account.profile && wirelessConnect && <View style={styles.pair}>
               <Text style={styles.subtitle}>On your Mac, open Omi → Settings → General → Pair a phone and show a fresh QR. Keep Omi open while pairing. Both devices must be on the same Wi-Fi; this QR connection does not work over mobile data or across the internet yet.</Text>
               {PairingScanner && <Button label="Scan pairing QR" primary disabled={busy} onPress={() => setScanning(true)} />}
               <TextInput style={styles.field} value={code} onChangeText={setCode} maxLength={120} secureTextEntry
@@ -326,7 +415,7 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
               setScanning(false);
               void pair(value);
             }} />}
-            {(!wirelessConnect || manualPair) && <View style={styles.pair}>
+            {!account.profile && (!wirelessConnect || manualPair) && <View style={styles.pair}>
               <Text style={styles.subtitle}>Enter the address and pairing key from the Omi host.</Text>
               <Text style={styles.label}>Computer address</Text>
               <TextInput style={styles.field} autoCapitalize="none" autoCorrect={false} accessibilityLabel="Computer address"
@@ -355,7 +444,7 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
                 contentContainerStyle={styles.historyList}
                 ListEmptyComponent={<Text style={styles.subtitle}>{search ? 'No matching chats' : 'Your conversations will appear here.'}</Text>}
                 renderItem={({ item }) => {
-                  const turnsForChat = history.conversations[item] ?? emptyTurns;
+                  const turnsForChat = Object.hasOwn(history.conversations, item) ? history.conversations[item] : emptyTurns;
                   const lastTurn = turnsForChat[turnsForChat.length - 1];
                   const preview = lastTurn ? `${lastTurn.role === 'user' ? 'You' : 'Omi'} · ${lastTurn.text.replace(/\s+/g, ' ').trim()}` : 'No messages yet';
                   const archived = history.archivedTasks?.includes(item);
@@ -382,7 +471,7 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
                 contentContainerStyle={turns.length ? styles.messageList : styles.emptyChat}
                 keyboardShouldPersistTaps="handled"
                 onContentSizeChange={() => messages.current?.scrollToEnd({ animated: false })}
-                ListEmptyComponent={<View style={styles.welcome}>
+                ListEmptyComponent={keyboardOpen ? null : <View style={styles.welcome}>
                   <Image source={mascot} style={styles.hero} />
                   <Text style={styles.welcomeTitle}>What are we working on?</Text>
                   <Text style={styles.welcomeCopy}>Ask Omi a question or plan your next task.</Text>
@@ -439,7 +528,7 @@ export default function MobileApp({ copyText, insets, wirelessConnect, PairingSc
                     <Text style={styles.model} numberOfLines={1}>{connection.model}</Text>
                     {!!connection.workspace && mode !== 'Ask' && <Text style={styles.model} numberOfLines={1}>{connection.workspace}</Text>}
                   </View>
-                  <Button label="Send" symbol="↑" primary disabled={busy || !draft.trim()} onPress={submit} />
+                  <Button label={busy ? "Stop" : "Send"} symbol={busy ? "■" : "↑"} accessibilityLabel={busy ? "Stop response" : "Send"} primary disabled={!busy && !draft.trim()} onPress={busy ? () => activeRequest.current?.abort() : submit} />
                 </View>
               </View>
             </>}
@@ -559,6 +648,10 @@ const styles = StyleSheet.create({
     minHeight: 58, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     paddingHorizontal: 16, paddingVertical: 8, gap: 10, borderBottomWidth: 1, borderBottomColor: COLORS.line,
   },
+  accountCard:{marginHorizontal:14,marginTop:8,marginBottom:10,borderRadius:18,borderWidth:1,borderColor:'#35353A',backgroundColor:'#242429',padding:11,flexDirection:'row',alignItems:'center',gap:10},
+  accountPhoto:{width:39,height:39,borderRadius:20,borderWidth:1,borderColor:'#645044'},
+  accountName:{color:COLORS.text,fontSize:15,fontWeight:'700'},
+  accountAction:{minHeight:40,paddingHorizontal:10,justifyContent:'center',borderRadius:11,backgroundColor:'#303035'},
   brand: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   avatar: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#39312A', overflow: 'hidden' },
   avatarImage: { width: '100%', height: '100%', resizeMode: 'contain' },
@@ -582,9 +675,9 @@ const styles = StyleSheet.create({
   notice: { marginHorizontal: 16 },
   error: { color: '#FFC29D', backgroundColor: '#382C26', padding: 9, borderRadius: 8 },
   content: { flex: 1, padding: 16, gap: 10 },
-  tabs: { flexDirection: 'row', gap: 18, paddingHorizontal: 16, borderBottomWidth: 1, borderColor: COLORS.line },
-  tab: { minHeight: 46, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent', paddingHorizontal: 2 },
-  tabSelected: { borderBottomColor: COLORS.accent },
+  tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 14, padding: 4, backgroundColor:'#212126', borderRadius:16, borderWidth:1, borderColor:'#33343b' },
+  tab: {flex:1,minHeight:36,justifyContent:'center',alignItems:'center',paddingHorizontal:8,borderRadius:11},
+  tabSelected: {backgroundColor:'#47332A'},
   tabActive: { color: COLORS.text, fontWeight: '600', fontSize: 13 },
   headingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46 },
   chatTop: { paddingHorizontal: 16, paddingTop: 4 },

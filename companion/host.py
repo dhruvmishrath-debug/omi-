@@ -35,6 +35,9 @@ class Host:
         self.activity_file = activity_file
         self.lock = threading.RLock()
         self.model_lock = threading.Lock()
+        self.chat_request_id = None
+        self.chat_cancelled = threading.Event()
+        self.chat_process = None
         self.screen_lock = threading.Lock()
         self.last_frame = None
         self.last_capture = 0
@@ -82,13 +85,25 @@ class Host:
             self.activity_revision = revision
         return {"ok": True}
 
-    def chat(self, title, prompt, mode="Ask"):
+    def stop_chat(self, request_id):
+        with self.lock:
+            if isinstance(request_id, str) and request_id == self.chat_request_id:
+                self.chat_cancelled.set()
+                process = self.chat_process
+                if process is not None and process.poll() is None:
+                    process.terminate()
+        return {"ok": True}
+
+    def chat(self, title, prompt, mode="Ask", request_id=None):
         if mode not in ("Ask", "Plan", "Code"):
             raise ValueError("Unknown chat mode.")
         if mode == "Code" and not (self.workspace and self.allow_code):
             raise PermissionError("Enable Code mode for a workspace on the computer.")
         if not self.model_lock.acquire(blocking=False):
             raise ValueError("Omi is busy with another reply. Try again when it finishes.")
+        with self.lock:
+            self.chat_request_id = request_id
+            self.chat_cancelled.clear()
         try:
             history = self.history()
             if title and title not in history["conversations"]:
@@ -115,6 +130,8 @@ class Host:
             if not isinstance(text, str) or not text.strip():
                 raise ValueError("The model returned an empty reply.")
             with self.lock:
+                if self.chat_cancelled.is_set():
+                    raise ValueError("Stopped by you.")
                 extra = read_history(self.data_file)
                 turns = extra["conversations"].setdefault(title, [])
                 sent = int(time.time() * 1000)
@@ -128,6 +145,9 @@ class Host:
                 os.replace(temp, self.data_file)
             return {"title": title, "text": text}
         finally:
+            with self.lock:
+                self.chat_request_id = None
+                self.chat_process = None
             self.model_lock.release()
 
     def model_reply(self, messages):
@@ -193,8 +213,22 @@ class Host:
         command = [sys.executable, str(Path(__file__).with_name("workspace_chat.py")),
                    agent_mode, str(self.workspace), self.model]
         try:
-            result = subprocess.run(command, input=json.dumps({"messages": messages, "prompt": prompt}),
-                                    encoding="utf-8", errors="replace", capture_output=True, timeout=115)
+            with self.lock:
+                if self.chat_cancelled.is_set():
+                    raise ValueError("Stopped by you.")
+                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                           stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
+                self.chat_process = process
+            try:
+                stdout, stderr = process.communicate(json.dumps({"messages": messages, "prompt": prompt}), timeout=115)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise
+            finally:
+                with self.lock:
+                    self.chat_process = None
+            result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
         except subprocess.TimeoutExpired as error:
             raise ValueError("The workspace request timed out. Check the workspace for any edits before retrying.") from error
         if result.returncode != 0:
@@ -381,13 +415,15 @@ class API(BaseHTTPRequestHandler):
             return {"ok": True}
         elif path == "/api/phone-activity":
             return self.host.phone_activity(body)
+        elif path == "/api/stop":
+            return self.host.stop_chat(body.get("requestID"))
         elif path == "/api/chat":
             title, prompt = body.get("title"), body.get("prompt")
             if title is not None and not isinstance(title, str):
                 raise ValueError("Invalid chat.")
             if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 5000:
                 raise ValueError("Enter a message with up to 5,000 characters.")
-            return self.host.chat(title, prompt.strip(), body.get("mode", "Ask"))
+            return self.host.chat(title, prompt.strip(), body.get("mode", "Ask"), body.get("requestID"))
         raise LookupError("Unknown Omi route.")
 
     def route(self):
@@ -412,7 +448,7 @@ class API(BaseHTTPRequestHandler):
                 return self.respond(401, {"error": "Pair with the key shown on your computer."})
             if self.command == "GET":
                 return reply(200, self.action(self.path, None))
-            if self.command == "POST" and self.path in {"/api/chat", "/api/input"}:
+            if self.command == "POST" and self.path in {"/api/chat", "/api/input", "/api/stop"}:
                 return reply(200, self.action(self.path, self.read_body()))
             reply(404, {"error": "Unknown Omi route."})
         except LookupError:

@@ -82,4 +82,9 @@ __pycache__/
 .venv/
 *.p12
 *.mobileprovision
+macos/Signing.local.xcconfig
 promo/omi-explainer/*.aiff
+
+# Google OAuth credentials
+client_secret_*.json
+google-desktop.json

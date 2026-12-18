@@ -108,7 +108,54 @@ private struct MiniHover: ViewModifier {
   }
 }
 
+/// WindowServer supplies front-to-back bounds without reading screen pixels.
+private struct KhushiPerch: Equatable {
+  let id: CGWindowID
+  let fraction: CGFloat
+  var frame: CGRect
+
+  static func windows(below panel: NSWindow) -> [(CGWindowID, CGRect)] {
+    guard let top = NSScreen.screens.first?.frame.maxY,
+          let entries = CGWindowListCopyWindowInfo([.optionOnScreenBelowWindow, .excludeDesktopElements],
+            CGWindowID(panel.windowNumber)) as? [[String: Any]] else { return [] }
+    return entries.compactMap { item in
+      guard item[kCGWindowLayer as String] as? Int == 0,
+            let id = item[kCGWindowNumber as String] as? CGWindowID,
+            let bounds = item[kCGWindowBounds as String] as? NSDictionary,
+            let rect = CGRect(dictionaryRepresentation: bounds), rect.width >= 100, rect.height >= 70
+      else { return nil }
+      return (id, CGRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height))
+    }
+  }
+
+  // Fit head-to-palm height in the available space. At the menu bar
+  // use the top of the tab row, one Safari toolbar below the window top.
+  func layout(side: CGFloat) -> (center: CGPoint, extent: CGFloat) {
+    let x = frame.minX + fraction * frame.width
+    let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: x, y: frame.maxY - 1)) }
+    let top = screen?.visibleFrame.maxY ?? frame.maxY + side
+    return Self.fit(x: x, edge: frame.maxY, top: top, side: side)
+  }
+
+  static func fit(x: CGFloat, edge: CGFloat, top: CGFloat, side: CGFloat) -> (center: CGPoint, extent: CGFloat) {
+    let handLine = top - edge < 48 ? min(edge, top) - 52 : edge
+    let extent = min(side, (top - handLine - 1) / (0.5 + KhushiSeated.palmOffset))
+    return (CGPoint(x: x, y: handLine + extent * KhushiSeated.palmOffset), extent)
+  }
+
+  static func match(_ point: CGPoint, side: CGFloat, below panel: NSWindow) -> Self? {
+    for (id, frame) in windows(below: panel) where point.x >= frame.minX && point.x <= frame.maxX {
+      let candidate = Self(id: id, fraction: (point.x - frame.minX) / frame.width, frame: frame)
+      let y = candidate.layout(side: side).center.y
+      if abs(point.y - y) <= 34 || (point.y < y && frame.maxY - point.y <= side / 2 + 16) { return candidate }
+      if frame.contains(point) { break }
+    }
+    return nil
+  }
+}
+
 struct OmiDesktopBuddy: View {
+  @State private var perch: KhushiPerch?
   private enum Mode: String, CaseIterable {
     case ask = "Ask", plan = "Plan", code = "Code"
   }
@@ -160,7 +207,8 @@ struct OmiDesktopBuddy: View {
   @State private var reaction: OmiMiniState.Outcome?
 
   private let accent = MiniPalette.accent
-  private let windowPadding: CGFloat = 8
+  private var windowPadding: CGFloat { perch == nil ? 8 : 1 }
+  private var mascotExtent: CGFloat { perch?.layout(side: size * 0.72).extent ?? size * 0.72 }
   private var size: CGFloat { [125.0, 150.0, 190.0].contains(miniSize) ? miniSize : 150 }
   private var state: OmiMiniState { store.state }
   private var activeMic: Bool { state.voice.listening || state.voice.starting }
@@ -294,6 +342,25 @@ struct OmiDesktopBuddy: View {
       guard !Task.isCancelled, reaction == outcome else { return }
       reaction = nil
     }
+    .onChange(of: miniMascot) { _, _ in perch = nil }
+    .task(id: perch?.id) {
+      guard let id = perch?.id else { return }
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+        guard var seat = perch, seat.id == id,
+              let panel = NSApp.windows.first(where: { $0 is OmiMiniPanel }) else { return }
+        guard panel.isVisible else { continue }
+        guard let entry = KhushiPerch.windows(below: panel).first(where: { $0.0 == id }) else {
+          perch = nil
+          return
+        }
+        if entry.1 != seat.frame {
+          seat.frame = entry.1
+          perch = seat
+          positionWindow(at: seat.layout(side: size * 0.72).center)
+        }
+      }
+    }
     .task(id: dragEndedAt) {
       guard let ended = dragEndedAt else { return }
       try? await Task.sleep(for: .milliseconds(320))
@@ -385,10 +452,10 @@ struct OmiDesktopBuddy: View {
   private func positionWindow(at requested: CGPoint? = nil) {
     guard let window = NSApp.windows.first(where: { $0.title == "Omi mini" }) else { return }
     let frame = window.frame
-    let cap = size * 0.36 + windowPadding
-    let target = requested ?? mascotAnchor ?? CGPoint(x: frame.midX, y: frame.maxY - cap)
+    let cap = mascotExtent / 2 + windowPadding
+    let target = requested ?? perch?.layout(side: size * 0.72).center ?? mascotAnchor ?? CGPoint(x: frame.midX, y: frame.maxY - cap)
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(target) }) ?? window.screen ?? NSScreen.main else { return }
-    let bounds = screen.visibleFrame.insetBy(dx: 4, dy: 4)
+    let bounds = screen.visibleFrame.insetBy(dx: 4, dy: perch == nil ? 4 : 0)
     let inset = max(cap, 66) // Half the toolbar width, including its shadow.
     let anchor = CGPoint(x: min(max(target.x, bounds.minX + inset), bounds.maxX - inset),
                          y: min(max(target.y, bounds.minY + cap), bounds.maxY - cap))
@@ -404,18 +471,20 @@ struct OmiDesktopBuddy: View {
 
   private var mascot: some View {
     Group {
-      if miniMascot == "khushi" {
+      if miniMascot == "khushi", perch != nil {
+        KhushiSeated(reduceMotion: reduceMotion)
+      } else if miniMascot == "khushi" {
         KhushiMascotAnimation(pose: mascotPose, gaze: gaze, dragDirection: dragDirection, reduceMotion: reduceMotion)
       } else {
         OmiMascotAnimation(pose: mascotPose, gaze: gaze, dragDirection: dragDirection, reduceMotion: reduceMotion)
       }
     }
-    .frame(width: size * 0.72, height: size * 0.72)
+    .frame(width: mascotExtent, height: mascotExtent)
     .contentShape(Rectangle())
     .onContinuousHover { phase in
       switch phase {
       case .active(let location):
-        let extent = size * 0.72
+        let extent = mascotExtent
         gaze = CGPoint(x: location.x / extent - 0.5, y: location.y / extent - 0.5)
       case .ended:
         gaze = nil
@@ -432,8 +501,9 @@ struct OmiDesktopBuddy: View {
         lastDragPoint = pointer
         if dragStart == nil {
           let frame = window.frame
-          let cap = size * 0.36 + windowPadding
+          let cap = mascotExtent / 2 + windowPadding
           let centerY = opensAbove ? frame.minY + cap : frame.maxY - cap
+          perch = nil
           // After this first event both pointer and window use AppKit screen coordinates.
           dragStart = CGPoint(x: pointer.x - frame.midX - mascotOffset - value.translation.width,
                               y: pointer.y - centerY + value.translation.height)
@@ -443,7 +513,12 @@ struct OmiDesktopBuddy: View {
         }
       }
       .onEnded { _ in
-        if dragStart != nil { dragEndedAt = .now }
+        if dragStart != nil, miniMascot == "khushi", let anchor = mascotAnchor,
+           let panel = NSApp.windows.first(where: { $0 is OmiMiniPanel }),
+           let seat = KhushiPerch.match(anchor, side: size * 0.72, below: panel) {
+          perch = seat
+          positionWindow(at: seat.layout(side: size * 0.72).center)
+        } else if dragStart != nil { dragEndedAt = .now }
         dragStart = nil
         lastDragPoint = nil
         dragDirection = 0
@@ -452,7 +527,7 @@ struct OmiDesktopBuddy: View {
     .help("Click to chat with Omi. Drag to move Mini.")
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(miniMascot == "khushi" ? "Khushi mascot" : "Omi mascot")
-    .accessibilityValue(mascotPose.accessibilityText)
+    .accessibilityValue(perch == nil ? mascotPose.accessibilityText : "Sitting on window edge")
     .accessibilityAddTraits(.isButton)
     .accessibilityAction { showComposer() }
   }
@@ -505,7 +580,8 @@ struct OmiDesktopBuddy: View {
       iconButton("xmark", title: "Close dictation") { collapse() }
     }
     .padding(10)
-    .miniCard()
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.16)))
     .padding(.horizontal, 8)
   }
 
@@ -700,6 +776,13 @@ struct OmiDesktopBuddy: View {
       }
       if !attachments.isEmpty { attachmentStrip }
       composerInput
+      Picker("Mode", selection: $mode) {
+        ForEach(Mode.allCases, id: \.self) { option in
+          Text(option.rawValue).tag(option)
+        }
+      }
+      .pickerStyle(.segmented).labelsHidden().tint(accent)
+      .disabled(!canNavigate)
       composerFooter
     }
     .padding(12)
@@ -748,13 +831,6 @@ struct OmiDesktopBuddy: View {
           .disabled(attachments.count >= 6)
         Button("Choose workspace", systemImage: "folder") { store.send("chooseWorkspace") }
         Divider()
-        ForEach(Mode.allCases, id: \.self) { option in
-          Button { mode = option } label: {
-            if mode == option { Label(option.rawValue, systemImage: "checkmark") }
-            else { Text(option.rawValue) }
-          }
-        }
-        Divider()
         Menu("Work starters") {
           ForEach(state.tools) { tool in
             Button(tool.label) {
@@ -771,17 +847,10 @@ struct OmiDesktopBuddy: View {
           Button("Integrations") { openTool("integrations") }
         }
       } label: {
-        HStack(spacing: 5) {
-          Image(systemName: "plus")
-          Text(mode.rawValue)
-        }
-        .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(mode == .ask ? MiniPalette.ink : accent)
-        .padding(.horizontal, 8).frame(height: 26)
-        .background(.white.opacity(0.065), in: Capsule())
+        Image(systemName: "plus").frame(width: 24, height: 24)
       }
       .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-      .help("Add to composer · \(mode.rawValue) mode")
+      .help("Attachments and tools")
       .accessibilityLabel("Add to composer")
       .disabled(!canNavigate)
       Menu {

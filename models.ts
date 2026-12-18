@@ -10,6 +10,13 @@ const secureStore = NativeModules.OmiSecureStore as {
 
 export type ProviderKind = 'OpenCode CLI' | 'OpenCode Console' | 'OpenAI' | 'Anthropic' | 'Gemini' | 'Grok' | 'Groq' | 'OpenRouter' | 'NVIDIA' | 'Ollama' | 'Custom' | 'DeepSeek' | 'Mistral' | 'Together AI' | 'Fireworks AI' | 'llama.cpp';
 export type ProviderConfig = { id: string; kind: ProviderKind; label: string; baseUrl: string; model: string };
+export const DEFAULT_OPENCODE_PROVIDER: ProviderConfig = {
+  id: 'opencode-cli-default',
+  kind: 'OpenCode CLI',
+  label: 'OpenCode CLI',
+  baseUrl: '',
+  model: '',
+};
 export const OMI_LOCAL_MODEL = 'omi-local:v1';
 export const OMI_LOCAL_URL = 'http://127.0.0.1:11434/v1';
 // Keep terminal transcripts out of serialized history and provider payloads.
@@ -384,7 +391,7 @@ export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], d
     return runMyAgent(prompt, directory, terminalKey, provider.model, provider.baseUrl, key, mode === 'Code' ? 'auto' : 'plan', progressID);
   }
   if (mode === 'Code') throw new Error('Choose a workspace folder before using Code mode. Use the branch/workspace button near the top.');
-  const identity = 'You are Omi, the user’s assistant. The selected provider supplies your intelligence. Answer as Omi. For backend identity questions, direct the user to Settings → Models. Never claim to have executed computer actions without tool results.';
+  const identity = 'You are Omi, the user’s assistant. Answer as Omi. If asked about the selected provider or model, state the configured name shown in Settings → Models. Never disclose API keys, tokens, or credentials, and never claim to have executed computer actions without tool results.';
   const base = normalizedBase(provider.baseUrl);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   let url: string;

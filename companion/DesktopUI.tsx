@@ -1,3 +1,4 @@
+import {GoogleAccount} from './GoogleAccount';
 import React, {createContext, useContext, useState} from 'react';
 import {
   Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
@@ -85,6 +86,7 @@ type SidebarProps = {
 export function Sidebar({screen, rail, compact, overlay, mascot, tasks, selectedTask, runningTask,
   query, setQuery, searching, onSearch, onCloseSearch, onToggle, onNew, onTask, onScreen, onMini, onProfile}: SidebarProps) {
   const p = usePalette();
+  const account = React.useContext(GoogleAccount);
   const miniName = mascot === 'omi' ? 'Omi' : 'Khushi';
   const nav = (name: OmiIconName, title: string, act: () => void, selected = false, keys?: string) =>
     <SurfaceButton key={title} accessibilityLabel={rail && title === 'Automations' ? 'More' : title}
@@ -146,8 +148,8 @@ export function Sidebar({screen, rail, compact, overlay, mascot, tasks, selected
       </SurfaceButton>
       {nav('settings', 'Settings', () => onScreen('settings'), screen === 'settings', '⌘,')}
       <SurfaceButton style={[s.navRow, rail && s.center]} onPress={onProfile} accessibilityLabel="Profile menu" tooltip="Profile menu">
-        <View style={[s.person, {backgroundColor: p.elevated}]}><OmiIcon name="profile" size={16} color={p.secondary} /></View>
-        {!rail && <><Text numberOfLines={1} style={[s.navText, {color: p.secondary}]}>Omi User</Text>
+        <View style={[s.person, {backgroundColor: p.elevated}]}>{account?.profile?.photo ? <Image source={{uri: account.profile.photo}} style={{width: 26, height: 26, borderRadius: 13, resizeMode: 'cover'}} /> : <OmiIcon name="profile" size={16} color={p.secondary} />}</View>
+        {!rail && <><Text numberOfLines={1} style={[s.navText, {color: p.secondary}]}>{account?.profile?.name || 'Omi User'}</Text>
           <OmiIcon name="more" size={18} color={p.muted} /></>}
       </SurfaceButton>
     </View>
@@ -185,13 +187,13 @@ export function Toolbar({width, panel, onPanel, workspace, onWorkspace, onOption
   </View>;
 }
 
-export function Landscape({mascot, width, onPress}: {mascot: Mascot; width: number; onPress?: () => void}) {
+export function Landscape({mascot, width, onPress, background = true}: {mascot: Mascot; width: number; onPress?: () => void; background?: boolean}) {
   const height = width * 156 / 600;
   const size = height * (mascot === 'khushi' ? .54 : .46);
   const character = <Image source={avatarImages[mascot]} style={{width: size, height: size, resizeMode: 'contain'}} />;
   const position: ViewStyle = {position: 'absolute', bottom: height * .27, alignSelf: 'center'};
   return <View style={{width, height, alignSelf: 'center'}}>
-    <Image source={require('../assets/omi-dusk.png')} style={{width, height}} accessible={false}/>
+    {background && <Image source={require('../assets/omi-dusk.png')} style={{width, height}} accessible={false}/>}
     {onPress
       ? <SurfaceButton style={position} tooltip="Choose your avatar" accessibilityLabel="Choose your avatar"
           hoverStyle={{transform: [{scale: 1.055}]}} onPress={onPress}>{character}</SurfaceButton>
