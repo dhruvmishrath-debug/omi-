@@ -15,6 +15,7 @@ RCT_EXTERN_METHOD(requestNotificationPermission:(RCTPromiseResolveBlock)resolve 
 RCT_EXTERN_METHOD(postNotification:(NSString *)title body:(NSString *)body)
 RCT_EXTERN_METHOD(openComputerTarget:(NSString *)target url:(NSString *)url resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(runAppAction:(NSString *)app control:(NSString *)control text:(NSString *)text submit:(NSString *)submit resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(inspectComputerApp:(NSString *)app resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(controlBrowserTabs:(NSString *)target action:(NSString *)action resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(openLocalItem:(NSString *)path reveal:(BOOL)reveal resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(openWhatsAppChat:(NSString *)name resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)

@@ -565,7 +565,7 @@ struct OmiDesktopBuddy: View {
       : state.voice.finishing ? "Finishing transcription…"
       : state.voice.error.isEmpty ? "Microphone off" : "Dictation unavailable"
     let detail = !state.voice.error.isEmpty ? state.voice.error
-      : state.voice.listening ? (state.voice.holdToTalk ? "Release Fn to stop" : "Click stop when finished")
+      : state.voice.listening ? (state.voice.holdToTalk ? "Release Fn to send your command" : "Click stop when finished")
       : voiceBusy ? "Preparing your draft" : (draft.isEmpty ? "Hold Fn or click the mic to dictate" : "Draft saved. Click the pencil to review.")
     return HStack(spacing: 10) {
       Image(systemName: activeMic ? "waveform" : "mic")

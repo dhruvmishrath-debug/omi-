@@ -2754,7 +2754,7 @@ SPEC CHECKSUMS:
   FBLazyVector: 3d09e008ffda2b1f6fcc3f9e924abf4f703d7311
   fmt: 4cf0c5ec5864511c96d8d4bd7b03c3c69040af06
   glog: 2cf3e30a412574b50b1a29c4a3768cc840ab9ecf
-  hermes-engine: 7d6d09da851ed9cafdaf29cc1a56a64792dc588d
+  hermes-engine: f37e1d6f1eb198649a60b3f17b6f685a6ac12470
   RCT-Folly: 8706d0dc08165cfb68273f6f1d5d805bb3b62737
   RCTDeprecation: 8df4aea13a635ebe88bafef941fb110e28923d9f
   RCTRequired: 521f85257041999bf5d16c2dd77d3bc61dd313ee

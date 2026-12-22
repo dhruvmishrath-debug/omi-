@@ -389,6 +389,12 @@ Follow the VPN provider’s current security instructions. Do not expose an unau
 
 Start your website or local service in the project Terminal, then enter its local development URL in Omi’s **Browser** panel. Omi can open supported local URLs in Chrome or Safari. The selected browser must be installed, and macOS may ask you to approve Automation access.
 
+### Interactive Mac tasks
+
+In **Ask** mode, give Omi a desktop task such as “Open Safari, search YouTube for this song, play a result, then tell me what is playing.” Omi asks the selected model to plan one step at a time, uses macOS accessibility to read visible app controls, and shows progress in the chat. This works with configured model providers, including the OpenCode CLI planner; the provider still needs to support the selected request and may incur its usual costs. Choose **Full access** in the action menu to run routine steps without Omi confirmation dialogs. The first action that needs Accessibility may open the macOS permission prompt. Omi will not type passwords or one-time codes, and it pauses before actions that send messages, buy, delete, publish, or accept terms. The model can only report what Omi observed on screen.
+
+Desktop inspection sends visible accessibility text to the selected model. For a hosted model, that text may leave this Mac under the provider’s privacy and billing rules. Sign-in, secure fields, and pages that do not expose accessibility text may still need you to take over.
+
 ### Mac screen and cursor controls
 
 Computer control is optional. Install the Python requirements from the companion guide and start the host with `--screen` when you want to share/control the primary Mac display. macOS may request:
@@ -491,7 +497,7 @@ Omi is distributed under the [Apache License 2.0](LICENSE). See the license file
 
 ### Google sign-in for local profiles
 
-On macOS open **Settings → Profile → Google account**. The system browser handles consent. Omi uses a loopback callback with PKCE and keeps the refresh token in Keychain. To configure another Mac for this build, place the inner `installed` object from the matching Google desktop OAuth download in `~/Library/Application Support/Omi/google-desktop.json` with mode 600. Never commit that file. Signing out clears the local session. Local chats remain accessible on the device.
+On macOS open **Settings → Profile → Google account**. The system browser handles consent. Omi uses a loopback callback with PKCE and keeps the refresh token in Keychain. Google sign-in needs a Google OAuth client of type **Desktop app**. Add `GOOGLE_DESKTOP_CLIENT_ID=<client-id>` to `~/Library/Application Support/Omi/.env`. Google's PKCE flow allows the desktop client secret to be omitted; if you keep the downloaded credentials file at `~/Library/Application Support/Omi/google-desktop.json`, Omi uses its secret only when the file's client ID matches `.env`. Keep local credentials out of source control. Signing out clears the local session. Local chats remain accessible on the device.
 
 On Android use **Sign in with Google** in the native companion. Google Play services identifies the Android client configured locally in Omi’s ignored environment file by package `com.omi` and signing SHA-1 `04:A4:D5:36:4C:95:DE:95:69:B2:BE:B8:AC:DD:4B:DA:C7:69:13:03`. Check the installed build with `apksigner verify --print-certs`. Register a separate Android client for each additional signing certificate, including Play app signing. The native and Expo variants share this package and replace each other when installed with the same key. Expo Go lacks the native sign-in module. Use a native build with Google Play services.
 

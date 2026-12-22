@@ -134,28 +134,57 @@ final class OmiGoogle: NSObject {
       else { throw LoginError("Could not restore Google login from Keychain.") }
       fields = ["grant_type":"refresh_token","refresh_token":refresh]
     }
+    guard !client.isEmpty else {
+      throw LoginError("Google sign-in is not configured on this Mac. Add GOOGLE_DESKTOP_CLIENT_ID to ~/Library/Application Support/Omi/.env, then try again. See README.md → Google sign-in for local profiles.")
+    }
+    // Desktop OAuth clients are public clients. Google documents client_secret
+    // as optional for the PKCE token exchange, so don't block sign-in if it is
+    // absent. If a credentials file is present, accept only its optional secret
+    // when it belongs to this same client ID.
+    var clientSecret: String?
     let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Omi/google-desktop.json")
-    guard let data = try? Data(contentsOf:file),
-          let config = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
-          let secret = config["client_secret"] as? String, !client.isEmpty else {
-      throw LoginError("Google desktop credentials are missing on this Mac.")
+    if let data = try? Data(contentsOf:file),
+       let root = try? JSONSerialization.jsonObject(with:data) as? [String:Any] {
+      let config = (root["installed"] as? [String:Any]) ?? root
+      let configuredClient = config["client_id"] as? String
+      if let configuredClient, configuredClient != client {
+        throw LoginError("The Google client ID in .env does not match google-desktop.json. Use credentials from the same Desktop app client.")
+      }
+      clientSecret = config["client_secret"] as? String
     }
     if action == "in" { fields = try await GoogleCallback().run(client:client) }
     fields["client_id"] = client
-    fields["client_secret"] = secret
+    if let clientSecret, !clientSecret.isEmpty { fields["client_secret"] = clientSecret }
     var request = URLRequest(url:URL(string:"https://oauth2.googleapis.com/token")!)
     request.httpMethod = "POST"
     request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField:"Content-Type")
     var body = URLComponents()
     body.queryItems = fields.map { URLQueryItem(name:$0.key,value:$0.value) }
     request.httpBody = body.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B").data(using:.utf8)
-    let session = URLSession(configuration:.ephemeral)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.timeoutIntervalForRequest = 25
+    configuration.timeoutIntervalForResource = 40
+    let session = URLSession(configuration:configuration)
     defer { session.finishTasksAndInvalidate() }
     let (tokens, response) = try await session.data(for:request)
     let json = try JSONSerialization.jsonObject(with:tokens) as? [String:Any]
     guard (response as? HTTPURLResponse)?.statusCode == 200, let access = json?["access_token"] as? String else {
-      if action == "restore", json?["error"] as? String == "invalid_grant" { try clear(); return nil }
-      throw LoginError("Google could not authorize this login. Please try again.")
+      let code = json?["error"] as? String ?? ""
+      if action == "restore", ["invalid_grant", "invalid_client", "unauthorized_client"].contains(code) {
+        try clear()
+        return nil
+      }
+      let message: String
+      switch code {
+      case "invalid_client": message = "Google rejected the desktop OAuth client. Check that GOOGLE_DESKTOP_CLIENT_ID and google-desktop.json belong to the same Desktop app client."
+      case "unauthorized_client": message = "Google rejected this OAuth client. Check that it is configured as a Desktop app and allows the requested Drive app-data scope."
+      case "redirect_uri_mismatch": message = "Google rejected the local sign-in callback. Use a Desktop app OAuth client that supports the loopback redirect."
+      case "access_denied": message = "Google sign-in was cancelled or denied."
+      case "invalid_scope": message = "Google rejected a requested permission. Check that the Desktop OAuth project allows Google Drive app-data access."
+      case "server_error", "temporarily_unavailable": message = "Google sign-in is temporarily unavailable. Check your connection and try again."
+      default: message = "Google could not authorize this login. Check the Desktop OAuth client setup and try again."
+      }
+      throw LoginError(message)
     }
     if action == "token" { return ["accessToken": access] }
     var profile = URLRequest(url:URL(string:"https://openidconnect.googleapis.com/v1/userinfo")!)

@@ -380,7 +380,8 @@ class OmiSecureStore: NSObject {
       reject("app_action_input", "Use a short app or control name and up to 4,000 characters of text.", nil)
       return
     }
-    guard AXIsProcessTrusted() else {
+    let accessibilityOptions = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+    guard AXIsProcessTrustedWithOptions(accessibilityOptions) else {
       reject("app_access", "Allow Omi in System Settings → Privacy & Security → Accessibility, then retry the command.", nil)
       return
     }
@@ -398,6 +399,36 @@ class OmiSecureStore: NSObject {
           Self.appActionQueue.async {
             do { resolve(try AccessibleApp(pid: runningApp.processIdentifier).perform(appName: name, control: control, text: text, submit: submit)) }
             catch { reject("app_action_control", error.localizedDescription, error) }
+          }
+        }
+      }
+    }
+  }
+
+  @objc(inspectComputerApp:resolver:rejecter:)
+  func inspectComputerApp(_ app: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard !app.isEmpty, app.count <= 80, app.rangeOfCharacter(from: .controlCharacters) == nil else {
+      reject("computer_inspect_input", "Choose an app name up to 80 characters.", nil)
+      return
+    }
+    let accessibilityOptions = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+    guard AXIsProcessTrustedWithOptions(accessibilityOptions) else {
+      reject("app_access", "Allow Omi in System Settings → Privacy & Security → Accessibility, then retry the task.", nil)
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let name = app.caseInsensitiveCompare("Chrome") == .orderedSame ? "Google Chrome" : app
+      guard let url = Self.findApplication(named: name),
+            let id = Bundle(url: url)?.bundleIdentifier, id != Bundle.main.bundleIdentifier else {
+        reject("computer_inspect_target", "Choose an installed app with accessible controls, such as Safari, Chrome, Mail, or Finder.", nil)
+        return
+      }
+      DispatchQueue.main.async {
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { runningApp, error in
+          guard let runningApp, error == nil else { reject("computer_inspect_launch", "Could not open \(name).", error); return }
+          Self.appActionQueue.async {
+            do { resolve(try AccessibleApp(pid: runningApp.processIdentifier).snapshot(appName: name)) }
+            catch { reject("computer_inspect", error.localizedDescription, error) }
           }
         }
       }
@@ -1600,6 +1631,29 @@ private struct AccessibleApp {
     self.pid = pid
     app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.25)
+  }
+
+  func snapshot(appName: String) throws -> [String: String] {
+    guard let window = wait(for: 3, until: { activeWindow() }) else {
+      throw NSError(domain: "OmiAppAction", code: 2, userInfo: [NSLocalizedDescriptionKey: "Bring a window in \(appName) to the front and try again."])
+    }
+    let title = string(window, kAXTitleAttribute) ?? appName
+    let entries = Array(descendants(of: window)).prefix(180).compactMap { element -> String? in
+      if string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole { return nil }
+      let role = string(element, kAXRoleAttribute) ?? "element"
+      let parts = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXHelpAttribute, kAXURLAttribute]
+        .compactMap { attribute -> String? in
+          guard let value = string(element, attribute) else { return nil }
+          let clean = value.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !clean.isEmpty else { return nil }
+          return String(clean.prefix(320))
+        }
+      guard !parts.isEmpty else { return nil }
+      var seen = Set<String>()
+      return "[\(role)] " + parts.filter { seen.insert($0).inserted }.joined(separator: " · ")
+    }
+    return ["app": appName, "window": String(title.prefix(200)), "content": entries.joined(separator: "\\n").prefix(24_000).description]
   }
 
   func perform(appName: String, control: String, text: String, submit: String) throws -> String {
