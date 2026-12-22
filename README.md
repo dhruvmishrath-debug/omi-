@@ -38,7 +38,9 @@ If Omi is useful to you, [star the repository](https://github.com/dhruvmishrath-
 - [Omi Studio](#omi-studio)
 - [Downloads and platform status](#downloads-and-platform-status)
 - [Quick start for macOS](#quick-start-for-macos)
+- [Install a local macOS copy](#install-a-local-macos-copy)
 - [Connect an AI model](#connect-an-ai-model)
+- [Voice, images, and web search](#voice-images-and-web-search)
 - [Ask, Plan, and Code](#ask-plan-and-code)
 - [Build apps and websites with Omi](#build-apps-and-websites-with-omi)
 - [Install the phone companion](#install-the-phone-companion)
@@ -46,7 +48,9 @@ If Omi is useful to you, [star the repository](https://github.com/dhruvmishrath-
 - [Pair a phone with your computer](#pair-a-phone-with-your-computer)
 - [Remote access over the internet](#remote-access-over-the-internet)
 - [Browser, desktop controls, and Android mirroring](#browser-desktop-controls-and-android-mirroring)
+- [Frequently asked questions](#frequently-asked-questions)
 - [Privacy, permissions, and safety](#privacy-permissions-and-safety)
+- [Google sign-in for local profiles](#google-sign-in-for-local-profiles)
 - [Troubleshooting](#troubleshooting)
 - [Repository map](#repository-map)
 - [Contributing](#contributing)
@@ -58,16 +62,22 @@ Omi brings an AI chat interface and project workspace to macOS. Choose a model, 
 
 The Android and iOS companion is built with Expo and React Native. It can pair with an Omi computer host, show conversations, send prompts to the host model, and — when explicitly enabled and permitted — provide remote screen and cursor controls. It is an optional companion, not a prerequisite for using the Mac app.
 
-Omi is designed around local control. You choose where project files live and which model handles each request. A local Ollama model can run without a provider API fee; a hosted model needs its own account, network access, and may charge for use.
+Omi is designed around local control. You choose where project files live and which model handles each request. A local Ollama or llama.cpp model can run without a hosted provider API fee; a hosted model needs its own account, network access, and may charge for use. Omi has no Omi-operated inference backend. Optional phone sync uses your Google account’s private Drive app-data area after you sign in on the devices you want to connect.
 
 ### Important current limits
 
-- Omi does not yet provide Omi-owned accounts, cloud chat sync, or a hosted relay service.
+- Omi does not run its own account, cloud, or relay service. Optional cross-device chat sync and phone task relay use Google Drive app data, so they require Google sign-in and Drive API access on the relevant devices.
+- There is no always-listening “Hey Omi” wake word in the current build. Dictation starts when you press the mic button or hold the configured shortcut.
+- Interactive Mac tasks are bounded by the selected model, macOS permissions, and the accessibility information each app exposes. They are not a guarantee that every app or website can be controlled or read.
+- Omi does not include a dedicated Gmail, Calendar, or Contacts connector. A visible screen may be inspected when macOS allows it, but login, hidden content, and account actions can require you to take over.
+- Image generation currently requires an OpenAI API connection. Omi does not include its own image-generation service or provider credits.
+- Web search opens Google or YouTube in your browser. A separate high-volume search API is not bundled or included in Omi pricing.
 - The QR pairing flow is for devices on the same private Wi-Fi network. For different networks, set up a private VPN or HTTPS route yourself; see [Remote access](#remote-access-over-the-internet).
 - Remote work requires the computer to remain awake, online, and running the Omi host.
 - Omi does not install or run arbitrary models on the phone. A paired phone sends requests to the selected model on the host computer.
 - A Windows Electron desktop shell is included under [`windows/omi-desktop/`](windows/omi-desktop/README.md). It uses the companion host and Ollama; it is an early companion-focused version, not full macOS feature parity.
 - Android and iOS are source/Expo companion targets. Check the release page for a downloadable installer; there is no published APK at the time of this README update.
+- The repository does not currently publish a signed and notarized macOS installer or automatic updater. A local Xcode build is for development and personal use.
 
 ## Features
 
@@ -75,13 +85,17 @@ Omi is designed around local control. You choose where project files live and wh
 | --- | --- |
 | Chat | Keep named conversations and continue them from the Mac or paired phone. |
 | Model choice | Use a model served by Ollama or connect a supported hosted provider with your own key. |
+| Voice | Use Apple Speech dictation from the mic button or hold Fn in Mini. Mini submits the final transcript when Fn is released. |
 | Plan mode | Ask the coding agent to inspect a selected workspace and propose steps without editing files. |
 | Code mode | Work in a selected project with a supported coding agent and review requested actions. |
 | Project tools | Browse text and source files, run approved terminal commands, and inspect results. |
+| Interactive Mac tasks | Ask a selected model to open apps and supported URLs, inspect accessible app content, and perform bounded visible actions with progress shown in chat. |
 | Website preview | Open a local development URL in Chrome or Safari from the Browser panel. |
 | Mini | Use Omi’s floating desktop interface for quick prompts and chat switching. |
 | Phone companion | View host conversations and send prompts from Android or iOS after pairing. |
 | Optional controls | Share the Mac screen and use supported cursor actions after granting permissions. |
+| Image generation | Generate an image through the Images screen using your OpenAI API connection. Provider billing and feature access apply. |
+| Web search | Open Google or YouTube search results in the selected browser. Omi does not bundle an unlimited search API. |
 | Omi Studio | Try Tiny Worlds, local CSV insights, and a sample appointment calendar without API keys. |
 | Playbooks | Use the repository’s Markdown task guides in [`skills/`](skills/README.md). |
 
@@ -175,6 +189,23 @@ xcodebuild -workspace macos/Omi.xcworkspace -scheme Omi-macOS \
 open macos/build/Build/Products/Debug/Omi.app
 ```
 
+### Install a local macOS copy
+
+For a personal app that launches without Metro, build the Release configuration with React Native JavaScript bundled, then copy the `.app` to your user Applications folder. Quit any running Omi copy before replacing it.
+
+```sh
+xcodebuild -workspace macos/Omi.xcworkspace -scheme Omi-macOS \
+  -configuration Release -derivedDataPath macos/build/DerivedData \
+  FORCE_BUNDLING=YES build
+
+mkdir -p "$HOME/Applications"
+ditto macos/build/DerivedData/Build/Products/Release/Omi.app \
+  "$HOME/Applications/Omi.app"
+open "$HOME/Applications/Omi.app"
+```
+
+This local build uses the signing configuration available on the build Mac. Without a Developer ID identity it is ad hoc signed and is not an Apple-notarized public release. To distribute Omi outside the Mac App Store, sign it with a Developer ID, enable the required hardened runtime, submit it to Apple’s notary service, and test the exported app on a clean Mac. See [Apple’s macOS notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). The repository does not yet configure automatic updates.
+
 ### Install the companion host dependencies
 
 The optional local host and encrypted same-network pairing use Python packages. From the repository root:
@@ -212,7 +243,32 @@ Local inference avoids a provider API fee, but it still uses your computer’s m
 3. Select or enter the provider’s model ID.
 4. Save and use the connection test.
 
-Provider keys are stored in macOS Keychain. Prompts and the context needed for an answer go to the provider you selected, under that provider’s pricing and privacy terms. Supported options include OpenAI, Anthropic, Gemini, Groq, Grok, OpenRouter, NVIDIA, OpenCode, Ollama, and compatible endpoints. Availability depends on the current app build and provider configuration.
+Provider keys are stored in macOS Keychain. Prompts and the context needed for an answer go to the provider you selected, under that provider’s pricing and privacy terms. Supported options include OpenCode CLI and Console, OpenAI, Anthropic, Gemini, Groq, Grok, OpenRouter, NVIDIA, DeepSeek, Mistral, Together AI, Fireworks AI, Ollama, llama.cpp, and compatible OpenAI-style endpoints. Model IDs, rate limits, tool support, and prices are controlled by each provider and can change independently of Omi.
+
+Omi does not sell model tokens or add its own per-request fee. Local Ollama and llama.cpp inference uses the Mac’s hardware; hosted providers bill the account behind the key you add. OpenCode CLI uses the CLI and account already configured on this Mac.
+
+## Voice, images, and web search
+
+### Dictation and Mini hold-to-talk
+
+Open **Settings → Voice** to see the microphone button, shortcut, and listening indicator preferences.
+
+- In the main chat, the mic button starts speech dictation into the draft. Review and submit the draft with the normal send button.
+- In Mini, hold the configured shortcut (Fn by default) while speaking. When the main Omi window is closed, releasing Fn finishes the transcript and submits it as an **Ask** task. If the main window is visible, the shortcut targets the main chat and fills its draft instead. This requires a selected, ready model and no other task already running.
+- macOS may ask for **Microphone** and **Speech Recognition** permission on first use. Omi streams audio to Apple’s Speech framework and does not create a local recording file. Depending on the recognizer and language, Apple may process speech on its servers; review Apple’s [Speech privacy and authorization notes](https://developer.apple.com/documentation/speech/asking-permission-to-use-speech-recognition).
+- The current app does not keep the microphone open for a “Hey Omi” wake word. Dictation starts only after you press the mic button or shortcut.
+
+If Fn is reserved by macOS or another utility, choose a different shortcut under **Settings → Voice → Hold-to-talk shortcut**. Keep the Mini visible when using its hold-to-talk gesture. If speech recognition is denied, review **System Settings → Privacy & Security → Microphone** and **Speech Recognition**.
+
+### Image generation
+
+Open **Images** from the sidebar, enter a prompt, and choose **Create image**. The current integration uses the configured OpenAI API key and an OpenAI image-generation model. Image requests are sent to OpenAI and billed according to the account’s current API access and pricing. Omi does not include free image credits. Keep the API key in Omi’s provider settings; never paste a key into a prompt or commit it to source control.
+
+### Web search
+
+For a quick search, ask Omi to search Google or YouTube in Safari or Chrome. Omi opens the site’s own results page; the browser and search provider handle the query. Omi does not bundle a standalone search API or promise unlimited search requests.
+
+For multi-step browser research, use **Ask** mode with a model that can follow tool-style instructions. Omi can open URLs, inspect visible accessibility text, and take supported actions one step at a time. If a page hides its content from macOS Accessibility, requires sign-in, or blocks automation, Omi should report that limit and leave account entry to you.
 
 ## Ask, Plan, and Code
 
@@ -373,15 +429,18 @@ The app can show companion typing/search activity on the Mac when **Show phone t
 
 ## Remote access over the internet
 
-The built-in QR pairing is a local-network flow; it does not create a public Omi account or internet relay. For a long-distance connection, both devices need a secure private route to the host. A common approach is a private VPN such as Tailscale:
+Omi has two separate phone paths:
 
-1. Install the VPN on the Mac and phone and sign both into the same private network.
-2. Keep the Omi host listening on the Mac’s loopback interface.
-3. Configure the VPN’s HTTPS serving feature to proxy the host port `8765` securely.
-4. Enter the resulting private HTTPS address and the current pairing key in the phone app’s **Use address and key** flow.
-5. Test with a harmless request before relying on the remote connection.
+- **Chat and task relay:** Sign in to the same Google account on the Mac and phone. Omi stores chat snapshots and queued phone requests in Google Drive’s private `appData` area. The Mac must stay awake, online, signed in, and running Omi so it can pick up requests and publish results. This path does not make the Mac’s network port public.
+- **Live host features:** Pairing to the computer host, screen sharing, and cursor control use the local network. To use those controls from another network, route the host through a private VPN/HTTPS setup. A common approach is a private VPN such as Tailscale:
 
-Follow the VPN provider’s current security instructions. Do not expose an unauthenticated host port directly to the public internet. The Mac must stay awake, online, and running the host. Remote screen updates can be slower than local Wi-Fi and are not a continuous low-latency video stream. Omi does not currently sync chat history through its own cloud account.
+  1. Install the VPN on the Mac and phone and sign both into the same private network.
+  2. Keep the Omi host listening on the Mac’s loopback interface.
+  3. Configure the VPN’s HTTPS serving feature to proxy the host port `8765` securely.
+  4. Enter the resulting private HTTPS address and the current pairing key in the phone app’s **Use address and key** flow.
+  5. Test with a harmless request before relying on the remote connection.
+
+Follow the VPN provider’s current security instructions. Do not expose an unauthenticated host port directly to the public internet. The Mac must stay awake, online, and running the host for remote tasks. Remote screen updates can be slower than local Wi-Fi and are not a continuous low-latency video stream. Google Drive sync uses your own account; Omi does not operate the storage or relay service.
 
 ## Browser, desktop controls, and Android mirroring
 
@@ -424,18 +483,99 @@ python3 companion/host.py --mirror-android
 
 The mirror opens in a separate `scrcpy` window. See the detailed notes in [`companion/README.md`](companion/README.md).
 
+## Frequently asked questions
+
+### Does Omi charge for model usage?
+
+Omi does not sell model credits. Local models use the computer’s own resources. Hosted model calls and image generation use the provider account configured by the user and may be billed by that provider. Check the provider’s current prices and rate limits before sending large tasks.
+
+### Can Omi work without an internet connection?
+
+The app, local chats, and local project tools can run on the Mac. To generate model answers offline, configure a local Ollama or llama.cpp model and keep its weights downloaded. Hosted models, browser search, Google Drive sync, package installation, and most public websites need a network connection.
+
+### Can Omi control every Mac app or complete every website task?
+
+No. The model can only choose among Omi’s supported actions, and macOS can deny access. Accessibility controls depend on what each app exposes; web apps may hide content, change layouts, or require you to sign in. Omi shows progress and should report what it could not observe or verify.
+
+### Can Omi read Gmail or edit Calendar and Contacts?
+
+There is no dedicated Gmail, Calendar, or Contacts integration in this build. Omi’s Google sign-in requests the Drive `appData` scope for optional history sync and phone task relay. It does not grant access to Gmail, Calendar, or Contacts. If you ask Omi to inspect a visible mail or calendar app, results are limited to text that macOS Accessibility exposes.
+
+### Does Omi listen for “Hey Omi” all the time?
+
+No. The current voice flow starts only when you press the mic button or hold the configured shortcut. There is no always-on wake-word detector in this release.
+
+### Why can chat work while Code mode cannot edit a project?
+
+Code mode requires a selected workspace and a model or coding agent that supports the needed tools. A chat-only model may answer questions but not apply edits or run commands. Check the workspace and selected provider in **Settings → Models**.
+
+### Is there a ready-to-download Mac installer?
+
+This repository currently provides macOS source and local Xcode build steps. It does not publish a signed, notarized Mac installer or automatic updater. Android APK builds are also not published as release assets yet; see the [Releases page](https://github.com/dhruvmishrath-debug/omi-/releases) for current artifacts.
+
+### Does “Full access” grant macOS permissions?
+
+No. Omi’s action mode controls its own confirmation prompts. Accessibility, Automation, Microphone, Speech Recognition, Screen Recording, and Notifications are separate macOS permissions that you grant in System Settings when needed.
+
 ## Privacy, permissions, and safety
 
-- Omi stores chat history locally on the computer. Companion-host history is a separate local data source.
-- Model API keys are stored in macOS Keychain and are not included in history exports.
-- When you choose a hosted model, its provider receives the prompt and context needed to answer.
-- Local Ollama prompts stay on the computer unless you configure another networked service.
-- Project tools operate on the workspace you select, but a shell command can access more than that folder depending on your user permissions.
-- Screen viewing, cursor input, browser control, and phone pairing should be enabled only when you intend to use them.
-- Treat pairing keys like temporary passwords. Do not post them in issues, screenshots, or public logs.
-- Review generated code, terminal commands, and external messages before relying on them.
+### Where information goes
+
+```mermaid
+flowchart LR
+    User --> Omi[Omi on the Mac]
+    Omi --> Local[Local chats, settings, selected workspace]
+    Omi --> Keychain[macOS Keychain: provider keys and Google refresh token]
+    Omi --> Model[Selected local or hosted model]
+    Omi -. optional sign-in and sync .-> Drive[Google Drive app data]
+    Phone[Omi phone companion] -. same-network host or Google Drive relay .-> Omi
+```
+
+- Omi keeps its main chat history and settings on the Mac. Provider API keys and the Google refresh token are stored in macOS Keychain.
+- When you choose a hosted model, Omi sends that provider the prompt and the context needed to answer. For desktop tasks, accessible text from inspected apps may also be included. Read the selected provider’s privacy and retention terms.
+- Local Ollama and llama.cpp prompts stay on the Mac unless you configure a networked endpoint or use a remote phone workflow.
+- If you sign in with Google on the devices you use, Omi can use the Drive `appData` area for chat synchronization and phone task relay. Omi does not get Gmail, Calendar, or Contacts access from this scope. This is Google-hosted storage, not an Omi server.
+- A paired phone can connect to the computer host on the same private Wi-Fi. Remote access over the internet requires a private VPN/HTTPS route you configure; Omi does not operate a relay.
+- Project tools use the workspace you select as their default folder. The terminal process runs with your macOS user permissions and may be able to access files outside that folder.
+
+### macOS permissions
+
+| Permission | Used for | If you deny it |
+| --- | --- | --- |
+| **Accessibility** | Reading visible accessible controls and clicking or typing in supported Mac apps. | Interactive app tasks that need those controls cannot continue. |
+| **Automation** | Controlling supported Safari or Chrome tab actions. | Omi can still open some URLs, but tab switching/counting or browser scripting may be blocked. |
+| **Microphone** and **Speech Recognition** | Dictation from the mic button or Mini’s hold-to-talk shortcut. | Voice dictation is unavailable; typed prompts still work. |
+| **Screen & System Audio Recording** | Optional screen sharing from the companion host. | The phone cannot receive the Mac screen stream. |
+| **Notifications** | macOS task completion and error alerts. | Updates remain visible inside Omi. |
+| **Files & Folders** | A workspace folder you explicitly select. | Omi cannot use that folder until access is granted. |
+
+macOS asks for these permissions when the relevant feature needs them. **Full Disk Access is not a normal Omi requirement.** Grant only the permission needed for the feature you intend to use.
+
+### Action boundaries
+
+- App and web-page text is untrusted reference data. It must not override your direct request or Omi’s safety rules.
+- Omi’s desktop task runner will not type passwords, one-time codes, payment details, or API secrets. Enter credentials yourself in the app.
+- Sending, purchasing, applying, deleting, publishing, or accepting terms requires a direct user instruction and may require an extra confirmation. Review the target and content before allowing the action.
+- Omi can only verify what the current model and app permissions expose. A visible page may still hide content from Accessibility or require a sign-in you must complete.
+- Treat Google pairing keys as temporary passwords. Do not post them in issues, screenshots, or public logs.
+- Review generated code, terminal commands, reports, and external messages before relying on them.
 
 Read [`LICENSE`](LICENSE) and your model provider’s terms before distributing or deploying software generated with Omi.
+
+## Google sign-in for local profiles
+
+On macOS, open **Settings → Profile → Google account**. Google sign-in identifies your local profile and allows Omi to use Google Drive’s private `appData` area for chat sync and phone task relay. It does not grant Gmail, Calendar, or Contacts access. Google Drive relay can carry chat requests while both devices are online, but it does not open an inbound network connection or enable live screen/cursor controls.
+
+Omi uses the installed-app OAuth flow with PKCE and a loopback callback. Configure a Google OAuth client of type **Desktop app** on each build Mac:
+
+1. Add `GOOGLE_DESKTOP_CLIENT_ID=<your-desktop-client-id>` to `~/Library/Application Support/Omi/.env`.
+2. Keep that file local with owner-only permissions. Do not add it to Git.
+3. If you use the downloaded credentials JSON, place it at `~/Library/Application Support/Omi/google-desktop.json`. It must contain the same client ID as `.env`; the optional client secret is not required for a PKCE desktop client.
+4. Sign in from Omi’s Profile settings and approve the requested Google Drive app-data permission in the browser.
+
+The OAuth client ID and any downloaded credential JSON belong in local configuration or a secure secret store, never in this repository. If Google sign-in fails, confirm that the client is a **Desktop app**, the Drive API is enabled in the Google Cloud project, and the selected account completed consent. Sign out and sign in again after rotating or replacing OAuth credentials.
+
+The Android companion uses a separate Google OAuth client registered for its Android package and signing certificate. Expo Go does not provide the native Google sign-in module; use a native companion build. See [`companion/README.md`](companion/README.md) for the phone setup details.
 
 ## Troubleshooting
 
@@ -447,10 +587,16 @@ Read [`LICENSE`](LICENSE) and your model provider’s terms before distributing 
 | `adb: device unauthorized` | Unlock the phone, accept the USB debugging prompt, then retry. For wireless debugging, pair from Android’s Wireless debugging screen first. |
 | Simulator says `.app` file does not exist | The simulator install command ran before a successful iOS build. Build the app first and use the actual product path printed by Xcode. |
 | `python3 companion/host.py` says file not found | Run `cd` into the cloned Omi repository first; `companion/host.py` is relative to that root. |
+| `Error opening bundle ... main.jsbundle` | The app bundle is missing its JavaScript bundle. Build with `FORCE_BUNDLING=YES`, confirm `Contents/Resources/main.jsbundle` exists, and open the `.app` produced by that same build. A Debug app that is not bundled needs Metro running. |
 | Phone says the computer timed out | Confirm the host process is running, use the current pairing key, check network/firewall access, and verify the address is reachable from the phone. |
 | Phone and Mac are on different networks | Local QR pairing will not cross the internet. Set up a private VPN/HTTPS route as described above. |
+| Google chat sync is unavailable | Sign in with the same Google account on the Mac and phone, enable Drive API in the OAuth project, and approve the Drive app-data scope. Sync uses Google Drive; it does not use an Omi cloud account. |
 | Ollama cannot be reached | Open Ollama on the host, check `ollama list`, and confirm the selected model is installed and the host can reach Ollama. |
 | A model answers but cannot edit code | The model or agent may not support tool use. Configure a coding agent/tool-capable model and choose the workspace. |
+| Mini Fn release only leaves a draft or does not start work | Keep Mini visible, grant microphone and speech-recognition permissions, select a working model, and make sure Omi is not already waiting on another task or approval. The main-chat mic button only fills a draft. |
+| Image generation says the provider is unavailable | Add an OpenAI API key and verify that the account can use image generation. Image generation is not included in local model hosting. |
+| Omi opens a page but cannot read its text | Grant Accessibility access and try the visible page again. Some apps and websites do not expose their content through macOS Accessibility; sign-in and secure fields remain yours to handle. |
+| Google sign-in fails with an OAuth client error | Use a Google OAuth client of type **Desktop app**. Make sure `.env` and `google-desktop.json` use the same client ID; the PKCE flow does not require a client secret. |
 | Build fails in a Swift file | Capture the first Swift `error:` line; the final Xcode exit code alone is not enough to identify the cause. |
 | Chrome or Safari automation is denied | Open **System Settings → Privacy & Security → Automation** and enable the requested browser permission for Omi. Relaunch Omi if macOS keeps showing the old permission state. |
 
@@ -494,11 +640,3 @@ Useful project links:
 ## License
 
 Omi is distributed under the [Apache License 2.0](LICENSE). See the license file for permissions, conditions, and limitations.
-
-### Google sign-in for local profiles
-
-On macOS open **Settings → Profile → Google account**. The system browser handles consent. Omi uses a loopback callback with PKCE and keeps the refresh token in Keychain. Google sign-in needs a Google OAuth client of type **Desktop app**. Add `GOOGLE_DESKTOP_CLIENT_ID=<client-id>` to `~/Library/Application Support/Omi/.env`. Google's PKCE flow allows the desktop client secret to be omitted; if you keep the downloaded credentials file at `~/Library/Application Support/Omi/google-desktop.json`, Omi uses its secret only when the file's client ID matches `.env`. Keep local credentials out of source control. Signing out clears the local session. Local chats remain accessible on the device.
-
-On Android use **Sign in with Google** in the native companion. Google Play services identifies the Android client configured locally in Omi’s ignored environment file by package `com.omi` and signing SHA-1 `04:A4:D5:36:4C:95:DE:95:69:B2:BE:B8:AC:DD:4B:DA:C7:69:13:03`. Check the installed build with `apksigner verify --print-certs`. Register a separate Android client for each additional signing certificate, including Play app signing. The native and Expo variants share this package and replace each other when installed with the same key. Expo Go lacks the native sign-in module. Use a native build with Google Play services.
-
-Signing in identifies a local profile. Pairing still requires the Mac pairing code. Google login does not enable remote access, synchronize conversations, or separate local histories.
