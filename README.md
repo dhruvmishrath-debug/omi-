@@ -254,7 +254,7 @@ Omi does not sell model tokens or add its own per-request fee. Local Ollama and 
 Open **Settings → Voice** to see the microphone button, shortcut, and listening indicator preferences.
 
 - In the main chat, the mic button starts speech dictation into the draft. Review and submit the draft with the normal send button.
-- In Mini, hold the configured shortcut (Fn by default) while speaking. Releasing Fn finishes the transcript and submits it as an **Ask** task. This requires a selected, ready model and no other task already running.
+- In Mini, hold the configured shortcut (Fn by default) while speaking. When the main Omi window is closed, releasing Fn finishes the transcript and submits it as an **Ask** task. If the main window is visible, the shortcut targets the main chat and fills its draft instead. This requires a selected, ready model and no other task already running.
 - macOS may ask for **Microphone** and **Speech Recognition** permission on first use. Omi streams audio to Apple’s Speech framework and does not create a local recording file. Depending on the recognizer and language, Apple may process speech on its servers; review Apple’s [Speech privacy and authorization notes](https://developer.apple.com/documentation/speech/asking-permission-to-use-speech-recognition).
 - The current app does not keep the microphone open for a “Hey Omi” wake word. Dictation starts only after you press the mic button or shortcut.
 
