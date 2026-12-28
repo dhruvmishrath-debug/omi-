@@ -53,6 +53,28 @@ with tempfile.TemporaryDirectory() as d:
  dev.querySelector('input').value='<sample>';dev.querySelector('form').requestSubmit();
  ok(dev.querySelector('.log').textContent.includes('<sample>'),'chat');
  }
+ if(name==='index'||name==='mac'){
+   if(width<681&&name==='index')d.querySelector('#desktopDemo').click();
+   const dev=d.querySelector('.desktop');
+   const input=dev.querySelector('.room input');input.value='preserve draft';
+   for(const tool of ['Browser','Files','Terminal','Activity','Settings','Search','Library']){
+     const b=dev.querySelector('[data-action="'+tool+'"]');
+     if(tool==='Browser'){
+       b.scrollIntoView({block:'center',behavior:'instant'});
+       const pos=b.getBoundingClientRect();
+       ok(pos.width>0&&d.elementFromPoint(pos.x+pos.width/2,pos.y+pos.height/2)?.closest('button')===b,'browser hidden');
+     }
+     b.click();
+     const panel=dev.querySelector('.workspacePanel');
+     ok(!panel.hidden&&panel.querySelector('strong').textContent===tool,'panel '+tool);
+     if(tool==='Browser'){
+       panel.querySelector('[aria-label="Next demo page"]').click();
+       ok(panel.querySelector('a').getAttribute('href')==='downloads.html','browser navigation');
+     }
+     panel.querySelector('.panelTop button').click();
+     ok(panel.hidden&&input.value==='preserve draft','return from '+tool);
+   }
+ }
  frame.remove();
  }}
  }

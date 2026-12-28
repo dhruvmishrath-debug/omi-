@@ -98,12 +98,14 @@ const samples={
  'Library':'Your saved work appears in the app library.'
 };
 function reset(device){
+  device.panels.close();
   device.querySelector('.welcome').hidden=false;
   device.querySelector('.log').hidden=true;
   device.querySelector('input').value='';
 }
 for(const device of document.querySelectorAll('.device')){
-  const input=device.querySelector('input'),log=device.querySelector('.log');
+  device.panels=workspacePanels(device);
+  const input=device.querySelector('.room input'),log=device.querySelector('.log');
   function send(value,typed=false){
     const text=value.trim();if(!text)return;
     device.querySelector('.welcome').hidden=true;log.hidden=false;
@@ -119,13 +121,15 @@ for(const device of document.querySelectorAll('.device')){
   for(const button of device.querySelectorAll('[data-action]'))button.onclick=()=>{
     const value=button.dataset.action;
     if(['Home','New chat','Chat'].includes(value)){reset(device);input.focus();}
-    else send(value);
+    else if(['Browser','Terminal','Files','Workspace','Search','History','Activity','Settings','Library','Plugins','Images','Automations'].includes(value))device.panels.open(value);
+    else {device.panels.close();send(value);}
   };
 }
 function tryChat(){
   openMenu(false);
   const device=[...document.querySelectorAll('.device')].find(d=>d.offsetWidth);
   if(!device){location.href='index.html#demo';return;}
+  device.panels.close();
   device.scrollIntoView({block:'center'});const input=device.querySelector('input');
   if(!input.value)input.value='Help me plan a launch';
   input.focus({preventScroll:true});react(7);
@@ -156,4 +160,14 @@ if(!motion.matches && 'IntersectionObserver' in window){
     }
   },{threshold:.08});
   document.querySelectorAll('.story,.collection article,#devices article,#setup li').forEach(item=>observer.observe(item));
+}
+
+if(el('desktopDemo')){
+  function switchDevice(desktop){
+    el('demo').classList.toggle('showDesktop',desktop);
+    el('desktopDemo').setAttribute('aria-pressed',String(desktop));
+    el('mobileDemo').setAttribute('aria-pressed',String(!desktop));
+  }
+  el('desktopDemo').onclick=()=>switchDevice(true);
+  el('mobileDemo').onclick=()=>switchDevice(false);
 }
