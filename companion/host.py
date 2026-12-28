@@ -530,6 +530,8 @@ class API(BaseHTTPRequestHandler):
                 return self.respond(200, (root / (pet + ".imageset") / (pet + ".png")).read_bytes(), "image/png")
             if self.command == "GET" and self.path in {"/omi-loop.png", "/omi-mascot.png", "/khushi.png"}:
                 return self.respond(200, (SITE.parent.parent / "assets" / self.path[1:]).read_bytes(), "image/png")
+            if self.command == "GET" and self.path == "/scene.png":
+                return self.respond(200, (SITE.parent.parent / "docs/scene.png").read_bytes(), "image/png")
             if self.command == "GET" and self.path == "/":
                 return self.respond(200, SITE.read_bytes(), "text/html; charset=utf-8")
             if not self.authorized():

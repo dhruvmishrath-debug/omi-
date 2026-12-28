@@ -31,6 +31,19 @@ body[data-view=Console]{--width:1100px;font:14px monospace}body[data-view=Consol
 body[data-view=Lounge] #messages p{padding:22px;background:var(--panel);border-radius:25px}
 body.fold main{grid-template-columns:1fr}body.fold aside{display:none}
 @media(max-width:720px){main{grid-template-columns:1fr}aside{position:fixed;z-index:3;inset:70px auto 0 0;width:245px;box-shadow:6px 0 30px #08051a28}header{padding:8px;gap:5px}.brand{font-size:0}.brand img{width:32px}#status{order:5;flex-basis:100%}section{padding:10px}footer small{display:none}}
+body{font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+#home{width:min(100%,var(--width));padding-block:8px}
+#landscape{position:relative;isolation:isolate;overflow:hidden;border-radius:18px;background:#24213a url('/scene.png') center/cover no-repeat;height:clamp(102px,min(26vh,21vw),228px)}
+#landscape #pet{position:absolute;bottom:5%;left:31%;transform:translateX(-50%);height:53%;max-width:36%;object-fit:contain;filter:drop-shadow(0 4px 4px #17102880)}
+#home h1{font-weight:600;line-height:1.2;margin:clamp(12px,3vh,28px) 0 6px}
+#composer{padding:14px;background:var(--paper);box-shadow:0 5px 25px #190f3510}
+#composer:focus-within{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 24%,transparent)}
+#send{border-radius:18px;padding-inline:20px}
+aside{border-right:1px solid var(--line)}
+aside summary{font-size:13px;margin-bottom:5px}
+header button{background:transparent;border-color:transparent}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-height:590px){#landscape{height:90px}#home h1{font-size:21px;margin:6px}#composer{margin-top:5px;padding:8px}}
 </style></head>
 <body>
 <header><span class="brand"><img src="/omi-loop.png" alt="">Omi</span><button id="toggle" aria-label="Toggle sidebar">☰</button>
@@ -43,7 +56,7 @@ body.fold main{grid-template-columns:1fr}body.fold aside{display:none}
 <form id="create" class="bar"><input id="folderName" placeholder="New folder" maxlength="60" aria-label="Folder name" required><button aria-label="Create folder">＋</button></form>
 <nav id="chats"></nav></aside>
 <section><div class="bar"><h2 id="title">New chat</h2><select id="move" aria-label="Save chat in folder"></select></div>
-<div id="home"><img id="pet" src="/omi-mascot.png" alt=""><h1>What are we working on?</h1></div>
+<div id="home"><div id="landscape"><img id="pet" src="/omi-mascot.png" alt=""></div><h1>What are we working on?</h1></div>
 <div id="messages" aria-live="polite" hidden></div>
 <form id="composer"><textarea id="prompt" aria-label="Message" placeholder="Ask Omi anything…" maxlength="5000" required></textarea>
 <footer><select id="mode" aria-label="Task mode"><option>Ask</option><option>Plan</option><option>Code</option></select>

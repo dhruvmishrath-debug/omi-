@@ -24,6 +24,8 @@ checks = """
 setTimeout(async()=>{
   const expect=(value,msg)=>{if(!value)throw Error(msg);};
   expect(!$('layout').hidden,'startup');
+  expect(!$('home').hidden&&$('landscape').offsetWidth>200&&getComputedStyle($('landscape')).backgroundImage.includes('scene.png'),'illustrated home');
+  expect($('pet').parentElement===$('landscape')&&$('pet').offsetHeight>30,'selected companion');
   expect($('mode').options.length===2,'mode permission');
   $('query').value='garden';$('query').oninput();
   expect($('chats').querySelectorAll('button').length===1,'search');
