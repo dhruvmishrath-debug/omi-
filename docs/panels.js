@@ -1,6 +1,22 @@
 // Local demo views only. Never run shell input or request access to the visitor's files.
 function workspacePanels(device){
-  const surface=device.querySelector('.surface');
+  const descriptions={
+    Activity:'Follow a task from the first step to the final check. Select a step below to see what was done or what still needs your approval.',
+    Files:'Read a project file before making changes. Choose an item to see its contents without opening anything on your computer.',
+    Workspace:'A workspace is the folder you choose for a project. Its files give Omi context when you ask for a plan or a code change.',
+    Library:'Revisit saved project material. Select a file to read it here, then return to the conversation with your draft intact.',
+    Browser:'Compare pages as you work. Use the arrows to explore Omi’s overview, downloads and setup guide, then open a page to read it in full.',
+    Terminal:'Check where a command runs and what it returns. Choose a preset below to see the folder path, list files or read a project note.',
+    Settings:'Choose a look for this workspace. Changes here last until this page reloads.',
+    Search:'Find a conversation by typing part of its title. Select a result to read it in Chat.',
+    History:'Continue a previous conversation. Try a launch plan from the computer or a weekend idea from the phone.',
+    Mode:'Ask for an answer, Plan before making changes, or choose Code for project work in the installed app.',
+    Images:'Review visual material from a project. This is the sunset artwork from the Omi home screen.',
+    Attachments:'In the installed app you can add an image or file to a question. This page uses the Omi landscape so you can try it privately.',
+    Models:'Choose where requests are processed. A local model runs on your computer. Hosted models send prompts to a provider and may incur charges.',
+    Plugins:'Review integrations and model connections in the installed app. Each provider has its own access requirements.',
+    Automations:'Review the task, timing and permissions of recurring work. The example below does not create a schedule.'
+  };
   const room=device.querySelector('.room');
   const phone=device.classList.contains('phone');
   const panel=document.createElement('section');
@@ -20,10 +36,14 @@ function workspacePanels(device){
   }
   function open(name){
     room.hidden=true;panel.hidden=false;panel.scrollTop=0;status(name);
-    panel.innerHTML='<div class="panelTop"><strong></strong><small>Preview</small></div><div class="panelBody"></div>';
+    panel.innerHTML='<div class="panelTop"><strong></strong></div><div class="panelBody"></div>';
     panel.querySelector('strong').textContent=name;
     panel.firstChild.append(button('Back to chat',close));
     const body=panel.lastChild;
+    const detail=document.createElement('p');
+    detail.className='panelDetail';
+    detail.textContent=descriptions[name];
+    body.before(detail);
     const line=text=>{const p=document.createElement('p');p.textContent=text;body.append(p);};
     const link=(label,href)=>{
       const a=document.createElement('a');a.href=href;a.textContent=label;body.append(a);
@@ -50,7 +70,7 @@ function workspacePanels(device){
       }
       render();
     }else if(name==='Terminal'){
-      line('Sample terminal · Only preset commands are supported.');
+
       const output=document.createElement('pre');
       const commands={pwd:'/demo/omi',ls:Object.keys(files).join('   '),'cat README.md':files['README.md']};
       for(const [cmd,result] of Object.entries(commands))body.append(button(cmd,()=>{output.textContent='$ '+cmd+'\n'+result;}));
@@ -62,7 +82,13 @@ function workspacePanels(device){
       body.append(output);
     }else if(name==='Activity'){
       line('Launch notes · Example task');
-      for(const task of ['✓ Read the brief','✓ Draft a checklist','○ Waiting for review'])line(task);
+      const result=document.createElement('pre');
+      for(const [task,info] of [
+        ['✓ Read the brief','Reviewed the launch goals and identified three platforms.'],
+        ['✓ Draft a checklist','Check sign-in, verify the installer signature and test the download link.'],
+        ['○ Waiting for review','Review the checklist before release. No files have been published.']
+      ])body.append(button(task,()=>{result.textContent=info;}));
+      body.append(result);
     }else if(name==='History'||name==='Search'){
       const field=document.createElement('input');field.placeholder='Search sample chats';field.setAttribute('aria-label',field.placeholder);body.append(field);
       for(const topic of ['Launch notes','Weekend plans'])body.append(button(topic,()=>{
@@ -76,11 +102,11 @@ function workspacePanels(device){
     }else if(name==='Mode'){
       for(const mode of ['Ask','Plan','Code'])body.append(button(mode,()=>{modeButton.textContent=mode+' ⌄';close();device.querySelector('.room input').placeholder={Ask:'Ask Omi anything…',Plan:'What would you like to plan?',Code:'Describe a change to your project…'}[mode];}));
     }else if(name==='Images'||name==='Attachments'){
-      line('Sample asset · Your own files stay on your device.');
+
       const img=document.createElement('img');img.src='scene.png';img.alt='Sunset landscape';body.append(img);
       link('See the desktop workflow ↗','mac.html');
     }else{
-      line(name==='Automations'?'Example schedule · Review launch notes on Monday at 9 AM. No jobs are scheduled by this preview.':'The installed app can connect local and hosted models. This preview uses samples unless live mode is explicitly enabled.');
+      line(name==='Automations'?'Example schedule · Review launch notes on Monday at 9 AM. No jobs are scheduled by this preview.':'Settings → Models');
       link('Read the setup guide ↗','guide.html');
     }
   }
