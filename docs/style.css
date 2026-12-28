@@ -30,7 +30,7 @@ h1{letter-spacing:-.055em;font-weight:610}em{letter-spacing:-.052em}.stage .desk
 .intro h1,.lead h1,.intro .eyebrow,.lead .eyebrow{animation:rise .52s cubic-bezier(.22,.72,.3,1) backwards}
 .intro h1 em{display:inline-block;animation:rise .55s .12s backwards}
 .intro p,.intro .cta,.lead p{animation:rise .5s .18s backwards}
-.stage,.arrive,.menu:not([hidden]),.log p{animation:bloom .42s cubic-bezier(.18,.75,.21,1) backwards}
+.arrive{animation:riseCard .34s ease-out}@keyframes riseCard{from{transform:translateY(9px)}to{transform:none}}.stage,.menu:not([hidden]),.log p{animation:bloom .42s cubic-bezier(.18,.75,.21,1) backwards}
 .primary,.installer a,.use,.more,.cta button,.collection article,nav a{transition:transform .22s,background-color .22s,box-shadow .22s,color .2s}
 .primary:hover,.installer a:hover,.collection article:hover{transform:translateY(-3px);box-shadow:0 10px 24px #46327419}
 .use:hover,.more:hover,.cta button:hover{transform:translateX(3px)}
@@ -44,3 +44,42 @@ h1{letter-spacing:-.055em;font-weight:610}em{letter-spacing:-.052em}.stage .desk
 }
 .installer>strong{display:block;text-align:left;color:#5c427d;font-size:15px}.installer>strong+small{text-align:left;min-height:4.6em;margin:6px 0 12px;line-height:1.45}
 .panelDetail{margin:.9em 1em 0;padding:.85em 1em;background:#afa1ff10;border-left:3px solid #bca4ff;color:#e5dfef;font-size:1.03em;line-height:1.5;border-radius:0 .6em .6em 0}.panelBody button:focus{background:#564083}.panelTop{position:sticky;top:0;background:#25252b;z-index:1}.panelBody pre{background:#14141a;padding:.85em;border-radius:8px}.panelBody pre:empty{display:none}
+
+/* The switch keeps its travel inside the track at every viewport width. */
+.headerActions{display:flex;gap:16px;align-items:center}
+#sky{display:grid;place-items:center;width:68px;height:44px;border-radius:25px}
+#sky svg{width:100%;border-radius:22px;background:#88c9f7;box-shadow:inset 0 1px 4px #15366a42,0 0 0 1px #0001}
+#sky .orb{filter:drop-shadow(0 1px 1px #091f5733)}
+#sky .stars,#sky .moon{opacity:0}
+#sky .stars{transform:translateY(7px)}
+#sky .moon,#sky .sun{transform-origin:17px 17px}
+#sky .moon{transform:rotate(-65deg) scale(.4)}
+#sky:hover .orb circle:first-child{fill:#fff}
+[data-sky=night]{color-scheme:dark;background:#131219}
+[data-sky=night] #sky svg{background:#544983;box-shadow:inset 0 1px 5px #100b2688,0 0 0 1px #cab7ff45}
+[data-sky=night] #sky .orb{transform:translateX(34px)}
+[data-sky=night] #sky .sun{transform:rotate(80deg) scale(.4);opacity:0}
+[data-sky=night] #sky .clouds{transform:translate(5px,9px);opacity:0}
+[data-sky=night] #sky .moon,[data-sky=night] #sky .stars{transform:none;opacity:1}
+[data-sky=night] body{background:#131219;color:#f4f1fc}
+[data-sky=night] :is(nav,footer,small,.heading span,.caption,body p){color:#c4bed3}
+[data-sky=night] nav a[aria-current]{color:#fff}
+[data-sky=night] :is(.story a,.story button,.more,.use,#setup a,details a,em,.eyebrow,.installer>strong){color:#c6adff}
+[data-sky=night] :is(article,li,.modes div,.quote,.menu,.collection article:nth-child(n)){background:#211f2c;border-color:#3d384c}
+[data-sky=night] :is(.second,.trial label,.deviceChoice button,.installer button){background:#302644;color:#ebdcff}
+[data-sky=night] :is(.primary,.installer a,.deviceChoice button[aria-pressed=true]){color:#211634;background:#d5c0ff}
+[data-sky=night] :is(.primary,.installer a):hover{background:#f1e8ff}
+[data-sky=night] :is(details,footer){border-color:#3f394d}
+[data-sky=night] .stage{background:radial-gradient(ellipse at 82% 108%,#995f73,transparent 60%),linear-gradient(130deg,#343252,#69559a)}
+[data-sky=night] .webCard p{color:#433953}
+[data-sky=night] .log p{color:#fff}
+[data-sky=night] .panelDetail{color:#e5dfef}
+[data-sky=night] .device input{color-scheme:dark}
+[data-sky=night] :is(nav a,footer a,.menu button,.caption button):hover{color:#e0cfff}
+@media(max-width:800px){.headerActions{gap:9px}#sky{width:58px}nav{gap:10px}}
+@media(max-width:380px){.headerActions .primary{padding:9px 12px}header{gap:7px}.headerActions{gap:5px}#sky{width:52px}nav{gap:3px}}
+@media(prefers-reduced-motion:no-preference){
+#sky svg,#sky .orb,#sky .sun,#sky .moon,#sky .clouds,#sky .stars{transition:transform .48s cubic-bezier(.23,.85,.23,1.08),opacity .26s ease,background-color .4s ease}
+#sky:active svg{transform:scale(.95)}
+.changing,.changing :is(body,nav,footer,article,li,p,small,.second,.modes div,.quote,.trial label,em,.eyebrow,.heading span){transition:background-color .38s ease,color .32s ease,border-color .38s ease}
+}

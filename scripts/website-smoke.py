@@ -34,6 +34,15 @@ with tempfile.TemporaryDirectory() as d:
  await new Promise(done=>setTimeout(done,120));
  const ok=(val,msg)=>{if(!val)throw Error(name+' '+width+' '+msg)};
  ok(d.documentElement.scrollWidth<=width,'overflow '+d.documentElement.scrollWidth);
+ const sky=d.querySelector('#sky');
+ ok(sky&&sky.offsetWidth>=44,'theme switch');
+ if(w.localStorage.getItem('omi-website-theme'))ok(d.documentElement.dataset.sky==='night','persistent night');
+ if(d.documentElement.dataset.sky==='day')sky.click();
+ ok(sky.getAttribute('aria-checked')==='true','night');
+ sky.click();
+ ok(d.documentElement.dataset.sky==='day'&&sky.getAttribute('aria-checked')==='false','day');
+ sky.click();
+ ok(w.localStorage.getItem('omi-website-theme')==='night','theme saved');
  const pet=d.querySelector('#mini');
  pet.setPointerCapture=()=>{};
  const pointer=(x)=>({isPrimary:true,button:0,pointerId:1,clientX:x,clientY:120});
