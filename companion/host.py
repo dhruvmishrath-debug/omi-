@@ -19,6 +19,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 DATA = Path.home() / (r"AppData/Local/Omi" if sys.platform == "win32" else ".omi")
+PET_IDS = frozenset("mitsuri itachi madara naruto jinwoo nezuko hinata yor anya lightning gojo".split())
 SITE = Path(__file__).with_name("desktop.html")
 MAX_BODY = 24_000
 
@@ -122,7 +123,7 @@ class Host:
                     process.terminate()
         return {"ok": True}
 
-    def chat(self, title, prompt, mode="Ask", request_id=None):
+    def chat(self, title, prompt, mode="Ask", request_id=None, origin=None):
         if mode not in ("Ask", "Plan", "Code"):
             raise ValueError("Unknown chat mode.")
         if mode == "Code" and not (self.workspace and self.allow_code):
@@ -161,13 +162,15 @@ class Host:
             with self.lock:
                 if self.chat_cancelled.is_set():
                     raise ValueError("Stopped by you.")
-                extra = read_history(self.data_file)
+                extra = read_history(self.data_file, for_update=True)
                 if continuing and title not in extra["conversations"]:
                     extra.setdefault("desktopLinks", []).append(title)
                 turns = extra["conversations"].setdefault(title, [])
                 sent = int(time.time() * 1000)
                 turns.extend([{"role": "user", "text": prompt, "timestamp": sent},
                               {"role": "assistant", "text": text, "timestamp": sent + 1}])
+                if not continuing and origin in ("computer", "phone"):
+                    turns[0]["origin"] = origin
                 extra["tasks"] = [title] + [item for item in extra["tasks"] if item != title]
                 self.data_file.parent.mkdir(parents=True, exist_ok=True)
                 temp = self.data_file.with_suffix(".tmp")
@@ -357,7 +360,7 @@ def require_screen_permission():
             raise PermissionError("Allow Screen Recording for the companion host in macOS System Settings.")
 
 
-def read_history(path):
+def read_history(path, for_update=False):
     empty = {"tasks": [], "conversations": {}, "archivedTasks": []}
     if path is None or not path.is_file():
         return empty
@@ -368,6 +371,11 @@ def read_history(path):
         else:
             payload = json.loads(path.read_text(encoding="utf-8"))
         raw = payload.get("conversations", {})
+        if for_update and (not isinstance(raw, dict) or "conversations" not in payload or
+                           any(not isinstance(turns, list) or any(not isinstance(turn, dict) or
+                               turn.get("role") not in ("user", "assistant") or not isinstance(turn.get("text"), str)
+                               for turn in turns) for turns in raw.values())):
+            raise ValueError("Unexpected history format")
         if not isinstance(raw, dict):
             return empty
         return {
@@ -380,6 +388,8 @@ def read_history(path):
             "archivedTasks": [title for title in payload.get("archivedTasks", []) if isinstance(title, str)],
         }
     except (OSError, ValueError, AttributeError, TypeError, plistlib.InvalidFileException):
+        if for_update:
+            raise ValueError("Cannot safely update the chat file. Existing data was preserved.") from None
         return empty
 
 
@@ -430,6 +440,16 @@ class API(BaseHTTPRequestHandler):
             raise ValueError("Invalid request.")
         return body
 
+    def installed_models(self):
+        try:
+            with urlopen("http://127.0.0.1:11434/api/tags", timeout=3) as response:
+                records = json.load(response)["models"]
+            return [item["name"] for item in records if isinstance(item, dict)
+                    and isinstance(item.get("name"), str) and not item.get("remote_host")
+                    and not item.get("remote_model") and "cloud" not in item["name"].lower()]
+        except (OSError, KeyError, TypeError, ValueError):
+            raise ValueError("Open Ollama to list installed models.") from None
+
     def action(self, path, body):
         if self.host.disconnected.is_set():
             raise PermissionError("Session closed. Pair again on the computer.")
@@ -441,6 +461,18 @@ class API(BaseHTTPRequestHandler):
                 self.host.activity_file.unlink(missing_ok=True)
                 self.host.activity_file.with_name("mac-draft.json").unlink(missing_ok=True)
             return {"ok": True}
+        if path == "/api/models" and not getattr(self.server, "pairing", None):
+            names = self.installed_models()
+            if body is not None:
+                if body.get("model") not in names:
+                    raise ValueError("Choose an installed model.")
+                if not self.host.model_lock.acquire(blocking=False):
+                    raise ValueError("Wait for the current reply to finish.")
+                try:
+                    self.host.model = body["model"]
+                finally:
+                    self.host.model_lock.release()
+            return {"models": names, "model": self.host.model}
         if body is None:
             if path == "/api/status":
                 return {"platform": "macOS" if sys.platform == "darwin" else "Windows",
@@ -467,7 +499,9 @@ class API(BaseHTTPRequestHandler):
                 raise ValueError("Invalid chat.")
             if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 5000:
                 raise ValueError("Enter a message with up to 5,000 characters.")
-            return self.host.chat(title, prompt.strip(), body.get("mode", "Ask"), body.get("requestID"))
+            origin = "phone" if getattr(self.server, "pairing", None) else (
+                "computer" if body.get("origin") == "computer" else None)
+            return self.host.chat(title, prompt.strip(), body.get("mode", "Ask"), body.get("requestID"), origin)
         raise LookupError("Unknown Omi route.")
 
     def route(self):
@@ -490,13 +524,19 @@ class API(BaseHTTPRequestHandler):
                 if path == "/api/disconnect":
                     self.server.shutdown()
                 return
+            if self.command == "GET" and self.path.startswith("/pet/") and self.path[5:] in PET_IDS:
+                pet = self.path[5:]
+                root = SITE.parent.parent / "macos/Omi-macOS/Assets.xcassets"
+                return self.respond(200, (root / (pet + ".imageset") / (pet + ".png")).read_bytes(), "image/png")
+            if self.command == "GET" and self.path in {"/omi-loop.png", "/omi-mascot.png", "/khushi.png"}:
+                return self.respond(200, (SITE.parent.parent / "assets" / self.path[1:]).read_bytes(), "image/png")
             if self.command == "GET" and self.path == "/":
                 return self.respond(200, SITE.read_bytes(), "text/html; charset=utf-8")
             if not self.authorized():
                 return self.respond(401, {"error": "Pair with the key shown on your computer."})
             if self.command == "GET":
                 return reply(200, self.action(self.path, None))
-            if self.command == "POST" and self.path in {"/api/chat", "/api/input", "/api/stop"}:
+            if self.command == "POST" and self.path in {"/api/chat", "/api/input", "/api/stop", "/api/models"}:
                 return reply(200, self.action(self.path, self.read_body()))
             reply(404, {"error": "Unknown Omi route."})
         except LookupError:

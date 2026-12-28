@@ -16,8 +16,10 @@
     "appId": "ai.omi.desktop",
     "productName": "Omi",
     "directories": { "output": "dist" },
-    "files": ["main.cjs", "preload.cjs", "package.json"],
+    "files": ["desktop.cjs", "main.cjs", "preload.cjs", "package.json"],
     "extraResources": [{ "from": "../../companion", "to": "companion", "filter": ["host.py", "desktop.html", "workspace_chat.py", "requirements.txt"] },
+      {"from":"../../macos/Omi-macOS/Assets.xcassets","to":"macos/Omi-macOS/Assets.xcassets","filter":["{mitsuri,itachi,madara,naruto,jinwoo,nezuko,hinata,yor,anya,lightning,gojo}.imageset/*.png"]},
+      {"from":"../../assets","to":"assets","filter":["omi-loop.png","omi-mascot.png","khushi.png"]},
       {"from":"../../agent/myagent.py","to":"agent/myagent.py"}],
     "win": { "icon":"../../macos/Omi-macOS/Assets.xcassets/AppIcon.appiconset/omi-1024.png", "target": ["nsis"], "artifactName": "Omi-Setup-${version}.${ext}" },
     "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true }

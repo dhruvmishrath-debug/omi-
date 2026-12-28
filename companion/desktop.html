@@ -2,102 +2,231 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Omi Desktop</title>
 <style>
-:root{color-scheme:dark;font:16px system-ui;background:#17191f;color:#eee}
-body{max-width:74rem;margin:auto;padding:1.5rem;box-sizing:border-box}
-h1{margin:0}.muted{color:#afb3c1}.panel{background:#22252e;border:1px solid #373b48;border-radius:.8rem;padding:1rem}
-input,textarea,button{font:inherit;color:inherit;background:#2b2f3c;border:1px solid #464d5d;border-radius:.45rem;padding:.65rem}
-[hidden]{display:none!important}
-button{cursor:pointer}button:hover,button:focus-visible{background:#383f52}.accent{background:#574b91}
-#pair{margin-top:1rem;display:flex;gap:.5rem;flex-wrap:wrap}#pair input{flex:1;min-width:12rem}
-#layout:not([hidden]){display:grid;grid-template-columns: minmax(12rem,1fr) minmax(0,3fr);gap:1rem}
-#chats{display:grid;gap:.35rem;max-height:59vh;overflow:auto}#chats button{text-align:left;overflow-wrap:anywhere}
-#messages{height:50vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-#messages p{padding:.8rem;background:#2d303b;border-radius:.5rem}#composer{display:flex;gap:.5rem;margin-top:.9rem}
-textarea{min-width:0;flex:1;resize:vertical}#status{min-height:1.5rem}
-@media(max-width:660px){#layout:not([hidden]){grid-template-columns:1fr}#chats{max-height:10rem}#messages{height:40vh}}
-</style>
-</head>
+:root{font:15px/1.5 system-ui;--paper:#fcfbfa;--panel:#f2f0ee;--ink:#22212a;--muted:#625c68;--line:#ddd8de;--accent:#6540c3;--width:760px}
+:root[data-theme=Pink]{--paper:#fff7fa;--panel:#fce7ef;--accent:#a22360}
+:root[data-theme=Olive]{--paper:#fbfbf2;--panel:#ecf0dc;--accent:#546024}
+:root[data-theme=White]{--paper:white;--panel:#f6f7fa}
+:root[data-theme=Dark],:root[data-theme=Black],:root[data-theme=Night]{color-scheme:dark;--paper:#202024;--panel:#29292f;--ink:#f8f6ff;--muted:#c0bdc9;--line:#46444e;--accent:#7152cf}
+:root[data-theme=Black]{--paper:#000;--panel:#131315}
+:root[data-theme=Night]{--paper:#11172c;--panel:#1a233e}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--paper);color:var(--ink)}
+button,select,input,textarea{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-width:0;max-width:100%}
+button,select{cursor:pointer}button:hover,select:hover{border-color:var(--accent)}button:disabled{opacity:.6}button[aria-current=true],.accent{background:var(--accent);color:white}
+header,footer,.bar,.brand{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.brand{font-size:23px;font-weight:700}.brand img{width:42px}header{padding:10px 18px;border-bottom:1px solid var(--line)}#status{flex:1;color:var(--muted);font-size:13px}#pair{max-width:480px;margin:15vh auto;padding:18px}
+body{display:flex;flex-direction:column;height:100dvh}main{display:grid;grid-template-columns:246px minmax(0,1fr);flex:1;min-height:0}
+aside{background:var(--panel);padding:16px;overflow:auto}aside>*{width:100%;margin-bottom:10px}details{margin:12px 0}summary{color:var(--muted);cursor:pointer;font-weight:600}nav button{display:block;width:100%;text-align:left;border-color:transparent;background:transparent;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin:3px 0}
+section{display:flex;flex-direction:column;min-height:0;min-width:0;padding:18px 4%}h2{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;margin:0}
+#messages{overflow:auto;flex:1;scrollbar-gutter:stable}#messages p{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 18px;border-radius:20px;margin:14px auto;max-width:var(--width)}
+#messages .user{background:var(--panel);width:fit-content;max-width:85%;margin-right:0}
+#home{margin:auto;text-align:center;max-height:100%;overflow:auto}#home img{max-width:100%;height:min(19vh,155px)}h1{font-size:clamp(23px,3vw,37px);letter-spacing:-.05em;margin:10px}
+#composer{margin:14px auto 0;width:100%;max-width:var(--width);border-radius:21px;border:1px solid var(--line);padding:10px;box-shadow:0 7px 24px #2613460b}#composer:focus-within{border-color:var(--accent)}textarea{width:100%;resize:vertical;border:0;max-height:25vh;outline:none}footer small{color:var(--muted);flex:1}
+dialog{background:var(--paper);color:inherit;border:1px solid var(--line);border-radius:20px;width:min(450px,92vw);padding:24px}dialog::backdrop{background:#100d2380}label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:18px 0}#folderName{flex:1}
+body[data-view=Studio]{--width:1050px}body[data-view=Studio] #messages p{border:1px solid var(--line)}
+body[data-view=Focus]{--width:600px}body[data-view=Journal] #messages{font:18px/1.65 Georgia,serif}
+body[data-view=Console]{--width:1100px;font:14px monospace}body[data-view=Console] #messages p{padding:5px;margin-block:6px}
+body[data-view=Lounge] #messages p{padding:22px;background:var(--panel);border-radius:25px}
+body.fold main{grid-template-columns:1fr}body.fold aside{display:none}
+@media(max-width:720px){main{grid-template-columns:1fr}aside{position:fixed;z-index:3;inset:70px auto 0 0;width:245px;box-shadow:6px 0 30px #08051a28}header{padding:8px;gap:5px}.brand{font-size:0}.brand img{width:32px}#status{order:5;flex-basis:100%}section{padding:10px}footer small{display:none}}
+</style></head>
 <body>
-<header><h1>Omi Desktop</h1><p class="muted">Chat with the local model running on this computer.</p></header>
-<form id="pair" class="panel"><input id="pairKey" type="password" required placeholder="Pairing key" aria-label="Pairing key"><button class="accent">Connect</button></form>
-<p id="status" role="status"></p>
+<header><span class="brand"><img src="/omi-loop.png" alt="">Omi</span><button id="toggle" aria-label="Toggle sidebar">☰</button>
+<span id="status" role="status">Waiting for connection…</span><button id="refresh">Refresh</button><button id="mini" hidden>Mini</button><button id="settings">Settings</button></header>
+<form id="pair"><h2>Connect to your local host</h2><input id="pairKey" type="password" required placeholder="Pairing key" aria-label="Pairing key"><button class="accent">Connect</button></form>
 <main id="layout" hidden>
-<aside class="panel"><button id="new">New chat</button><h2>Chats</h2><nav id="chats"></nav></aside>
-<section class="panel"><h2 id="title">New chat</h2><div id="messages" aria-live="polite"></div>
-<form id="composer"><select id="mode" aria-label="Task mode"><option>Ask</option><option>Plan</option><option>Code</option></select><textarea id="prompt" aria-label="Message" placeholder="Message Omi" maxlength="5000" required></textarea><button id="send" class="accent">Send</button></form></section>
+<aside><button id="new" class="accent">＋ New chat</button>
+<input type="search" id="query" placeholder="Search chats   Ctrl K" aria-label="Search chats">
+<select id="filter" aria-label="Filter by folder"></select>
+<form id="create" class="bar"><input id="folderName" placeholder="New folder" maxlength="60" aria-label="Folder name" required><button aria-label="Create folder">＋</button></form>
+<nav id="chats"></nav></aside>
+<section><div class="bar"><h2 id="title">New chat</h2><select id="move" aria-label="Save chat in folder"></select></div>
+<div id="home"><img id="pet" src="/omi-mascot.png" alt=""><h1>What are we working on?</h1></div>
+<div id="messages" aria-live="polite" hidden></div>
+<form id="composer"><textarea id="prompt" aria-label="Message" placeholder="Ask Omi anything…" maxlength="5000" required></textarea>
+<footer><select id="mode" aria-label="Task mode"><option>Ask</option><option>Plan</option><option>Code</option></select>
+<small id="model"></small><button id="stop" type="button" hidden>Stop</button><button id="send" class="accent">Send ↑</button></footer></form></section>
 </main>
+<dialog id="options"><h2>Appearance</h2>
+<label>Theme<select id="theme"><option>System</option><option>Light</option><option>Dark</option><option>Night</option><option>Pink</option><option>Olive</option><option>Black</option><option>White</option></select></label>
+<label>Layout<select id="view"><option>Classic</option><option>Studio</option><option>Focus</option><option>Journal</option><option>Console</option><option>Lounge</option></select></label>
+<label>Home companion<select id="avatar"><option>Omi</option><option>Khushi</option><option value="mitsuri">Blossom</option><option value="itachi">Cinder</option><option value="madara">Onyx</option><option value="naruto">Sunny</option><option value="jinwoo">Dusk</option><option value="nezuko">Peony</option><option value="hinata">Iris</option><option value="yor">Velvet</option><option value="anya">Pip</option><option value="lightning">Dash</option><option value="gojo">Gojo</option></select></label>
+<h2>Local models</h2><p>Choose an installed Ollama model for this session. No downloads.</p>
+<button id="list">Check Ollama</button><select hidden id="models" aria-label="Installed model"></select>
+<p role="status" id="notice"></p><p>Ctrl N · New chat<br>Ctrl K · Search<br>Enter · Send<br>Shift Enter · New line</p><button id="done" class="accent">Done</button></dialog>
 <script>
-const byId = id => document.getElementById(id);
-let key = '', title = null, history = { tasks: [], conversations: {} };
-const setStatus = message => { byId('status').textContent = message; };
-const launchPairKey = new URLSearchParams(location.hash.slice(1)).get('pairKey') || new URLSearchParams(location.search).get('pairKey');
-async function request(path, body) {
-  const response = await fetch(path, {
-    method: body ? 'POST' : 'GET',
-    headers: {Authorization: 'Bearer ' + key, ...(body ? {'Content-Type': 'application/json'} : {})},
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+const $=id=>document.getElementById(id);
+const desktop=window.omiDesktop;
+let key='',title=null,data={tasks:[],conversations:{}},prefs={},active=null,connected=false,writable=false;
+const drafts=new Map();
+const statusText=text=>$('status').textContent=text;
+const narrow=matchMedia('(max-width:720px)'),dark=matchMedia('(prefers-color-scheme:dark)');
+const entries=()=>new Map(prefs.members||[]);
+const folders=()=>prefs.folders||[];
+function save(){
+  if(desktop&&writable)desktop.save(prefs).catch(()=>statusText('Could not save preferences.'));
+}
+function appearance(){
+  document.documentElement.dataset.theme=prefs.theme==='System'||!prefs.theme?(dark.matches?'Dark':'Light'):prefs.theme;
+  document.body.dataset.view=prefs.view||'Classic';
+  $('pet').src=prefs.avatar==='Khushi'?'/khushi.png':!prefs.avatar||prefs.avatar==='Omi'?'/omi-mascot.png':'/pet/'+encodeURIComponent(prefs.avatar);
+}
+function collapse(){document.body.classList.toggle('fold',narrow.matches||prefs.view==='Focus');}
+dark.onchange=appearance;narrow.onchange=collapse;
+for(const id of ['theme','view','avatar'])$(id).onchange=()=>{
+  prefs[id]=$(id).value;appearance();if(id==='view')collapse();save();
+};
+$('toggle').onclick=()=>document.body.classList.toggle('fold');
+async function models(value){
+  $('notice').textContent='Checking Ollama…';
+  $('models').disabled=true;
+  try{
+    const result=await request('/api/models',value?{model:value}:undefined);
+    $('models').replaceChildren(new Option('Select model',''),...result.models.map(m=>new Option(m,m)));
+    $('models').value=result.model;
+    $('models').hidden=!result.models.length;
+    $('notice').textContent=result.models.length?'Current model · '+result.model:'No installed models found.';
+    if(value)$('model').textContent=result.model;
+  }catch(e){$('notice').textContent=e.message;$('models').hidden=true;}
+  finally{$('models').disabled=false;}
+}
+$('list').onclick=()=>models();
+$('models').onchange=()=>{if($('models').value)models($('models').value);};
+$('settings').onclick=()=>$('options').showModal();
+$('done').onclick=()=>$('options').close();
+$('mini').hidden=!desktop;
+$('mini').onclick=async()=>{$('mini').textContent=await desktop.mini()?'Expand':'Mini';};
+async function request(path,body){
+  const response=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error);
   return result;
 }
-function showHistory() {
-  const chats = byId('chats');
-  chats.replaceChildren(...history.tasks.map(name => {
-    const button = document.createElement('button');
-    button.textContent = name;
-    button.setAttribute('aria-current', String(title === name));
-    button.onclick = () => { title = name; showHistory(); };
-    return button;
-  }));
-  byId('title').textContent = title || 'New chat';
-  const messages = byId('messages');
-  messages.replaceChildren(...((title && Object.hasOwn(history.conversations, title) && history.conversations[title]) || []).map(turn => {
-    const message = document.createElement('p');
-    const role = document.createElement('strong');
-    role.textContent = turn.role === 'user' ? 'You' : 'Omi';
-    message.append(role, document.createElement('br'), turn.text);
-    return message;
-  }));
-  messages.scrollTop = messages.scrollHeight;
+function selectors(){
+  for(const id of ['filter','move']){
+    const previous=$(id).value;
+    $(id).replaceChildren(new Option(id==='filter'?'All folders':'No folder',''),...folders().map(f=>new Option(f,f)));
+    if(folders().includes(previous))$(id).value=previous;
+  }
 }
-byId('pair').onsubmit = async event => {
-  event.preventDefault();
-  key = byId('pairKey').value.trim();
-  try {
-    history = await request('/api/history');
-    byId('pairKey').value = '';
-    byId('pair').hidden = true;
-    byId('layout').hidden = false;
-    showHistory();
-    setStatus('Connected');
-  } catch (error) { setStatus(error.message); }
-};
-if (launchPairKey) {
-  window.history.replaceState({}, '', location.pathname);
-  byId('pairKey').value = launchPairKey;
-  queueMicrotask(() => byId('pair').requestSubmit());
+function sidebar(){
+  const query=$('query').value.trim().toLowerCase(),filter=$('filter').value;
+  const members=entries();
+  const groups=new Map(['Computer Chats','Phone Chats','Unclassified'].map(name=>[name,[]]));
+  for(const name of data.tasks){
+    if(filter&&members.get(name)!==filter)continue;
+    if(query&&!name.toLowerCase().includes(query)&&!data.conversations[name]?.some(t=>t.text.toLowerCase().includes(query)))continue;
+    const origin=data.conversations[name]?.[0]?.origin;
+    groups.get(origin==='computer'?'Computer Chats':origin==='phone'?'Phone Chats':'Unclassified').push(name);
+  }
+  const nav=$('chats');
+  nav.replaceChildren(...Array.from(groups,([group,names])=>{
+    const el=document.createElement('details'),summary=document.createElement('summary');
+    summary.textContent=group+' · '+names.length;el.append(summary);el.open=!prefs.closed?.includes(group)||Boolean(query);
+    el.ontoggle=()=>{
+      if(query||!el.isConnected)return;
+      const closed=new Set(prefs.closed||[]);
+      if(el.open===!closed.has(group))return;
+      el.open?closed.delete(group):closed.add(group);prefs.closed=[...closed];save();
+    };
+    for(const name of names){
+      const button=document.createElement('button');button.textContent=name;button.title=name;
+      button.setAttribute('aria-current',String(name===title));button.onclick=()=>select(name);el.append(button);
+    }
+    return el;
+  }));
 }
-byId('new').onclick = () => { title = null; showHistory(); byId('prompt').focus(); };
-byId('composer').onsubmit = async event => {
-  event.preventDefault();
-  const prompt = byId('prompt').value.trim();
-  if (!prompt || byId('send').disabled) return;
-  byId('send').disabled = true;
-  setStatus('Waiting for Omi…');
-  try {
-    const reply = await request('/api/chat', {title, prompt, mode: byId('mode').value});
-    title = reply.title;
-    byId('prompt').value = '';
-    history = await request('/api/history');
-    showHistory();
-    setStatus('Reply received');
-  } catch (error) { setStatus(error.message); }
-  finally { byId('send').disabled = false; }
+function select(name){
+  drafts.set(title,$('prompt').value);title=name;$('prompt').value=drafts.get(name)||'';
+  $('title').textContent=name||'New chat';$('move').value=name?entries().get(name)||'':$('filter').value;
+  $('home').hidden=Boolean(name);$('messages').hidden=!name;
+  $('messages').replaceChildren(...(name&&Object.hasOwn(data.conversations,name)?data.conversations[name]:[]).map(turn=>{
+    const row=document.createElement('p');row.className=turn.role==='user'?'user':'assistant';
+    const who=document.createElement('strong');who.textContent=turn.role==='user'?'You':'Omi';
+    row.append(who,document.createElement('br'),turn.text);return row;
+  }));
+  $('messages').scrollTop=$('messages').scrollHeight;sidebar();
+  if(narrow.matches)document.body.classList.add('fold');
+}
+function assign(name,folder){
+  const members=entries();
+  if(folder)members.set(name,folder);else members.delete(name);
+  prefs.members=Array.from(members);save();
+}
+$('move').onchange=()=>{if(title)assign(title,$('move').value);sidebar();};
+$('query').oninput=sidebar;
+$('filter').onchange=()=>{if(!title)$('move').value=$('filter').value;sidebar();};
+$('create').onsubmit=e=>{
+  e.preventDefault();const name=$('folderName').value.trim();if(!name)return;
+  if(!folders().includes(name)){prefs.folders=[...folders(),name];save();selectors();}
+  $('folderName').value='';$('filter').value=name;select(null);
 };
-</script>
-</body>
-</html>
+$('new').onclick=()=>{select(null);$('prompt').focus();};
+async function refresh(){
+  const [history,info]=await Promise.all([request('/api/history'),request('/api/status')]);
+  data=history;
+  $('model').textContent=info.model+(info.workspace?' · '+info.workspace:'');
+  const previous=$('mode').value;
+  $('mode').replaceChildren(...info.modes.map(m=>new Option(m,m)));
+  if(info.modes.includes(previous))$('mode').value=previous;
+  $('pair').hidden=true;$('layout').hidden=false;connected=true;
+  select(title);statusText('Connected');
+}
+$('refresh').onclick=()=>refresh().catch(e=>statusText(e.message));
+$('pair').onsubmit=async e=>{
+  e.preventDefault();key=$('pairKey').value.trim();$('pairKey').value='';
+  try{await refresh();}catch(error){statusText(error.message);}
+};
+$('stop').onclick=async()=>{
+  if(active)try{await request('/api/stop',{requestID:active});statusText('Stop requested…');}catch(e){statusText(e.message);}
+};
+$('composer').onsubmit=async event=>{
+  event.preventDefault();
+  const prompt=$('prompt').value.trim(),mode=$('mode').value,source=title,folder=$('move').value;
+  if(!prompt||active||!connected)return;
+  if(mode==='Code'&&!confirm('Allow Omi to edit files in the selected workspace for this request?'))return;
+  active=crypto.randomUUID();$('send').disabled=true;statusText('Working…');
+  const original=$('prompt').value;
+  let accepted=false;
+  try{
+    const launched=desktop&&mode==='Ask'?await desktop.launch(prompt):null;
+    if(launched){statusText(launched);if(launched!=='Cancelled'&&title===source&&$('prompt').value===original)$('prompt').value='';return;}
+    $('stop').hidden=false;
+    const reply=await request('/api/chat',{title:source,prompt,mode,requestID:active,origin:'computer'});
+    accepted=true;
+    if(!source && folder){
+      assign(reply.title,folder);
+    }
+    if(drafts.get(source)===original)drafts.delete(source);
+    const same=source===title&&$('prompt').value===original;
+    if(same)$('prompt').value='';
+    data=await request('/api/history');
+    if(same)select(reply.title);else sidebar();
+    statusText('Reply received');
+  }catch(error){statusText(accepted?'Saved. Refresh to load the reply.':error.message);}
+  finally{active=null;$('stop').hidden=true;$('send').disabled=false;}
+};
+document.onkeydown=e=>{
+  if($('options').open||!connected||e.isComposing)return;
+  if(e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();document.body.classList.remove('fold');$('query').focus();}
+  if(e.ctrlKey&&e.key.toLowerCase()==='n'){e.preventDefault();$('new').click();}
+  if(e.key==='Enter'&&!e.shiftKey&&e.target===$('prompt')){e.preventDefault();$('composer').requestSubmit();}
+};
+async function start(token){
+  if(desktop){
+    try{prefs=await desktop.read();writable=true;}
+    catch{statusText('Preferences unavailable. Original file preserved.');}
+    for(const id of ['theme','view','avatar'])if(prefs[id])$(id).value=prefs[id];
+  }
+  selectors();appearance();collapse();
+  if(token){$('pairKey').value=token;$('pair').requestSubmit();}
+}
+if(desktop)desktop.connect(start);
+else{
+  const token=new URLSearchParams(location.hash.slice(1)).get('pairKey')||new URLSearchParams(location.search).get('pairKey');
+  if(token)window.history.replaceState({},'',location.pathname);
+  start(token);
+}
+</script></body></html>
