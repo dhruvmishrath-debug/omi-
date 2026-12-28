@@ -3,7 +3,9 @@ const site='https://omi-workspace-delta.vercel.app';
 module.exports=async function chat(req,res){
   res.setHeader('Cache-Control','private, no-store');
   const fail=(status,error)=>res.status(status).json({error});
-  if(req.method!=='POST'||req.headers.origin!==site)return fail(403,'Use the Omi website.');
+  const extra=process.env.OMI_SITE_ORIGIN||'';
+  const custom=/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(extra)&&req.headers.origin===extra;
+  if(req.method!=='POST'||(req.headers.origin!==site&&!custom))return fail(403,'Use the Omi website.');
   const key=process.env.GROQ_API_KEY;
   if(!key)return fail(503,'Live replies are not configured.');
   const {prompt,client}=req.body||{};

@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory() as d:
  d.querySelector('#showMini').click();ok(!pet.hidden,'show');
  pet.dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowLeft'}));ok(pet.style.left,'move');
  if(name==='index'||name==='downloads'||name==='mac')ok(d.querySelector('#mac a[download]'),'DMG');
+ for(const link of d.querySelectorAll('#win a,#mac a'))ok(link.hasAttribute('download')&&link.origin===w.location.origin&&link.pathname.endsWith(link.closest('#mac')?'.dmg':'.exe'),'direct desktop installer');
  for(const card of d.querySelectorAll('.installer'))ok(card.querySelector('a[href]')&&!card.querySelector('button[disabled]'),'immediate release links');
  for(const dev of d.querySelectorAll('.device')){
  ok(dev.querySelector('.tools span').textContent==='Ask'&&!dev.querySelector('.tools button')?.textContent.includes('Ask')&&!dev.querySelector('.tools').textContent.includes('⌄ Ask'),'Ask only');

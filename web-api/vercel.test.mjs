@@ -17,3 +17,17 @@ test('Vercel live trial allows three replies, rejects fourth and does not charge
   await chat(req,res);
   assert.equal(res.code,403);
 });
+
+test('only an explicitly configured HTTPS domain can join the production site',async()=>{
+  process.env.OMI_SITE_ORIGIN='https://omi.example.org';
+  process.env.GROQ_API_KEY='fixture';
+  try{
+    const req={method:'POST',headers:{origin:'https://omi.example.org'}};
+    const res={setHeader(){},status(code){this.code=code;return this;},json(x){return x;}};
+    await chat(req,res);
+    assert.equal(res.code,400);
+    req.headers.origin+='.elsewhere.test';
+    await chat(req,res);
+    assert.equal(res.code,403);
+  }finally{delete process.env.OMI_SITE_ORIGIN;}
+});
