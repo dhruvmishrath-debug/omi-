@@ -10,8 +10,17 @@ struct OmiApp: App {
 
   var body: some Scene {
     Window("Omi", id: "main") {
-      ReactNativeView(factory: appDelegate.reactNativeFactory)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      if CommandLine.arguments.contains("--omi-mini-smoke") {
+        Color.clear.frame(width: 1, height: 1)
+          .task {
+            let passed = MiniRenderCheck.run()
+            let result = passed ? "OMI_MINI_RENDER_OK\n" : "OMI_MINI_RENDER_FAILED\n"
+            FileHandle.standardError.write(Data(result.utf8))
+            NSApp.terminate(nil)
+          }
+      } else {
+        ReactNativeView(factory: appDelegate.reactNativeFactory)
+        .frame(minWidth: 540, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .onAppear {
           appDelegate.showOmiMiniPanel {
             openWindow(id: "main")
@@ -19,6 +28,7 @@ struct OmiApp: App {
             NSApp.windows.first(where: { $0.title == "Omi" })?.makeKeyAndOrderFront(nil)
           }
         }
+      }
     }
     .defaultSize(width: 1280, height: 720)
   }
@@ -50,11 +60,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   private var reactNativeDelegate: ReactNativeDelegate!
   var reactNativeFactory: RCTReactNativeFactory!
   private var miniPanel: NSPanel?
+  private var outsideMonitors: [Any] = []
+
+  private func observeOutsideClicks(_ panel: NSPanel) {
+    outsideMonitors.forEach { NSEvent.removeMonitor($0) }
+    let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    let dismiss = { NotificationCenter.default.post(name: Notification.Name("OmiMiniOutside"), object: nil) }
+    let local = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak panel] event in
+      if event.window !== panel && event.window?.sheetParent !== panel { dismiss() }
+      return event
+    }
+    let global = NSEvent.addGlobalMonitorForEvents(matching: clicks) { _ in dismiss() }
+    outsideMonitors = [local, global].compactMap { $0 }
+  }
   private var activationObservers: [NSObjectProtocol] = []
   private var workspaceObservers: [NSObjectProtocol] = []
 
   override init() {
     super.init()
+    if CommandLine.arguments.contains("--omi-mini-smoke") { return }
 
     let delegate = ReactNativeDelegate()
     let factory = RCTReactNativeFactory(delegate: delegate)
@@ -65,6 +89,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    if CommandLine.arguments.contains("--omi-mini-smoke") { return }
     let center = NotificationCenter.default
     activationObservers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: NSApp, queue: .main) { _ in
       self.updateOmiMiniPanelLevel()
@@ -133,6 +158,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     panel.contentView = hostingView
 
     miniPanel = panel
+    observeOutsideClicks(panel)
     panel.orderFrontRegardless()
     updateOmiMiniPanelLevel()
   }

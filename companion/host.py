@@ -41,6 +41,7 @@ class Host:
         self.screen_lock = threading.Lock()
         self.last_frame = None
         self.last_capture = 0
+        self.disconnected = threading.Event()
 
     def history(self):
         with self.lock:
@@ -48,10 +49,31 @@ class Host:
             extra = read_history(self.data_file)
             chats = {**native["conversations"]}
             for title, turns in extra["conversations"].items():
-                chats[title] = chats.get(title, []) + turns
+                # Desktop may have cached a copy to continue a phone chat.
+                prior = chats.get(title, [])
+                known = {(t.get("timestamp"), t["role"], t["text"]) for t in prior
+                         if isinstance(t.get("timestamp"), (int, float))}
+                chats[title] = prior + [t for t in turns if not isinstance(t.get("timestamp"), (int, float))
+                                        or (t["timestamp"], t["role"], t["text"]) not in known]
                 chats[title].sort(key=lambda turn: turn.get("timestamp") or 0)
             return {"tasks": list(dict.fromkeys(extra["tasks"] + native["tasks"] + list(chats))),
                     "conversations": chats, "archivedTasks": native["archivedTasks"]}
+
+    def mac_draft(self):
+        if self.disconnected.is_set() or self.activity_file is None:
+            raise PermissionError("Typing is disabled.")
+        with self.lock:
+            try:
+                activity = json.loads(self.activity_file.read_text())
+                reply = json.loads(self.activity_file.with_name("mac-draft.json").read_text())
+            except (OSError, ValueError):
+                return {}
+            if (time.time() - self.activity_file.stat().st_mtime > 15
+                    or activity.get("screen") != "chat" or not activity.get("channel")
+                    or activity["channel"] != reply.get("channel")
+                    or time.time() - reply.get("created", 0) > 120):
+                return {}
+            return reply
 
     def phone_activity(self, body):
         if self.activity_file is None:
@@ -62,7 +84,10 @@ class Host:
         revision = body.get("revision")
         if type(revision) is not int or revision < 0:
             raise ValueError("Invalid phone activity revision.")
-        activity = {"screen": screen}
+        channel = body.get("channel", "")
+        if not isinstance(channel, str) or len(channel) > 64:
+            raise ValueError("Invalid typing session.")
+        activity = {"screen": screen, "channel": channel if screen == "chat" else ""}
         for field, limit in (("title", 5000), ("draft", 5000), ("query", 500)):
             value = body.get(field)
             if field == "title" and value is None:
@@ -74,6 +99,9 @@ class Host:
         with self.lock:
             if revision <= getattr(self, "activity_revision", -1):
                 return {"ok": True}
+            reply = self.activity_file.with_name("mac-draft.json")
+            if screen != "chat" or not channel:
+                reply.unlink(missing_ok=True)
             if screen == "disconnected":
                 self.activity_file.unlink(missing_ok=True)
                 self.activity_revision = revision
@@ -108,6 +136,7 @@ class Host:
             history = self.history()
             if title and title not in history["conversations"]:
                 raise ValueError("That chat is no longer on this computer.")
+            continuing = bool(title)
             if not title:
                 title = prompt[:46]
                 base = title
@@ -133,6 +162,8 @@ class Host:
                 if self.chat_cancelled.is_set():
                     raise ValueError("Stopped by you.")
                 extra = read_history(self.data_file)
+                if continuing and title not in extra["conversations"]:
+                    extra.setdefault("desktopLinks", []).append(title)
                 turns = extra["conversations"].setdefault(title, [])
                 sent = int(time.time() * 1000)
                 turns.extend([{"role": "user", "text": prompt, "timestamp": sent},
@@ -344,6 +375,7 @@ def read_history(path):
                                       and turn.get("role") in ("user", "assistant")
                                       and isinstance(turn.get("text"), str)]
                               for title, turns in raw.items() if isinstance(turns, list)},
+            "desktopLinks": [name for name in payload.get("desktopLinks", []) if isinstance(name,str)],
             "tasks": [title for title in payload.get("tasks", []) if isinstance(title, str) and title in raw],
             "archivedTasks": [title for title in payload.get("archivedTasks", []) if isinstance(title, str)],
         }
@@ -399,6 +431,16 @@ class API(BaseHTTPRequestHandler):
         return body
 
     def action(self, path, body):
+        if self.host.disconnected.is_set():
+            raise PermissionError("Session closed. Pair again on the computer.")
+        if path == "/api/disconnect" and getattr(self.server, "pairing", None) and body is not None:
+            self.host.disconnected.set()
+            self.host.screen = False
+            self.host.last_frame = None
+            if self.host.activity_file:
+                self.host.activity_file.unlink(missing_ok=True)
+                self.host.activity_file.with_name("mac-draft.json").unlink(missing_ok=True)
+            return {"ok": True}
         if body is None:
             if path == "/api/status":
                 return {"platform": "macOS" if sys.platform == "darwin" else "Windows",
@@ -406,6 +448,8 @@ class API(BaseHTTPRequestHandler):
                         "screen": self.host.screen, "model": self.host.model,
                         "modes": ["Ask", "Plan", "Code"] if self.host.allow_code else ["Ask", "Plan"],
                         "workspace": self.host.workspace.name if self.host.workspace else None}
+            if path == "/api/mac-draft" and getattr(self.server, "pairing", None):
+                return self.host.mac_draft()
             if path == "/api/history":
                 return self.host.history()
             if path == "/api/screen":
@@ -441,7 +485,11 @@ class API(BaseHTTPRequestHandler):
                 if self.command != "POST" or self.path != "/api/wireless":
                     return self.respond(404, {"error": "Use the Omi phone app to scan the pairing QR."})
                 path, body, nonce = pairing.open_request(self.read_body(MAX_BODY * 2))
-                return reply(200, self.action(path, body))
+                result = self.action(path, body)
+                reply(200, result)
+                if path == "/api/disconnect":
+                    self.server.shutdown()
+                return
             if self.command == "GET" and self.path == "/":
                 return self.respond(200, SITE.read_bytes(), "text/html; charset=utf-8")
             if not self.authorized():

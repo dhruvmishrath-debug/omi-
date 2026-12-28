@@ -33,7 +33,7 @@ textarea{min-width:0;flex:1;resize:vertical}#status{min-height:1.5rem}
 const byId = id => document.getElementById(id);
 let key = '', title = null, history = { tasks: [], conversations: {} };
 const setStatus = message => { byId('status').textContent = message; };
-const launchPairKey = new URLSearchParams(location.search).get('pairKey');
+const launchPairKey = new URLSearchParams(location.hash.slice(1)).get('pairKey') || new URLSearchParams(location.search).get('pairKey');
 async function request(path, body) {
   const response = await fetch(path, {
     method: body ? 'POST' : 'GET',
@@ -77,7 +77,7 @@ byId('pair').onsubmit = async event => {
   } catch (error) { setStatus(error.message); }
 };
 if (launchPairKey) {
-  history.replaceState({}, '', location.pathname);
+  window.history.replaceState({}, '', location.pathname);
   byId('pairKey').value = launchPairKey;
   queueMicrotask(() => byId('pair').requestSubmit());
 }

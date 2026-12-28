@@ -27,24 +27,42 @@ class OmiVoice: RCTEventEmitter {
     DispatchQueue.main.async {
       self.stopEngine()
       let id = self.recognitionID
-      SFSpeechRecognizer.requestAuthorization { status in
-        DispatchQueue.main.async {
-          guard self.recognitionID == id, status == .authorized else { resolve(false); return }
-          AVCaptureDevice.requestAccess(for: .audio) { granted in
-            DispatchQueue.main.async {
-              guard self.recognitionID == id, granted else { resolve(false); return }
-              self.beginRecognition(id: id, resolve: resolve)
-            }
+      switch SFSpeechRecognizer.authorizationStatus() {
+      case .authorized: self.checkMicrophone(id: id, resolve: resolve)
+      case .notDetermined:
+        SFSpeechRecognizer.requestAuthorization { status in
+          DispatchQueue.main.async {
+            guard self.recognitionID == id, status == .authorized else { resolve(false); return }
+            self.checkMicrophone(id: id, resolve: resolve)
           }
         }
+      default: resolve(false)
       }
     }
   }
 
+  private func checkMicrophone(id: UUID, resolve: @escaping RCTPromiseResolveBlock) {
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized: beginRecognition(id: id, resolve: resolve)
+    case .notDetermined:
+      AVCaptureDevice.requestAccess(for: .audio) { granted in
+        DispatchQueue.main.async {
+          guard self.recognitionID == id, granted else { resolve(false); return }
+          self.beginRecognition(id: id, resolve: resolve)
+        }
+      }
+    default: resolve(false)
+    }
+  }
+
   private func beginRecognition(id: UUID, resolve: RCTPromiseResolveBlock) {
-    guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable else { resolve(false); return }
+    let hindi = UserDefaults.standard.string(forKey: "omi.speechLocale") == "hi-IN"
+    let chosen = hindi ? SFSpeechRecognizer(locale: Locale(identifier: "hi-IN")) : SFSpeechRecognizer()
+    guard let recognizer = chosen, recognizer.isAvailable else { resolve(false); return }
     let audioRequest = SFSpeechAudioBufferRecognitionRequest()
     audioRequest.shouldReportPartialResults = true
+    audioRequest.taskHint = .dictation
+    audioRequest.contextualStrings = hindi ? ["ओमी", "खोलो", "खोजो", "फ़ोल्डर", "सफ़ारी", "क्रोम"] : ["Omi"]
     request = audioRequest
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)

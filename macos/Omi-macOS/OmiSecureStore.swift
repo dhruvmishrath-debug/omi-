@@ -201,6 +201,56 @@ class OmiSecureStore: NSObject {
     }
   }
 
+  @objc(sendPhoneDraft:channel:resolver:rejecter:)
+  func sendPhoneDraft(_ text: String, channel: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    Self.companionQueue.async {
+      guard Self.companionProcess?.isRunning == true, let dir = Self.companionActivityDirectory,
+            !channel.isEmpty, text.count <= 2000,
+            let data = try? Data(contentsOf: dir.appendingPathComponent("activity.json")),
+            let activity = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            activity["screen"] as? String == "chat", activity["channel"] as? String == channel else {
+        reject("typing_closed", "Reopen shared typing on the paired phone.", nil)
+        return
+      }
+      do {
+        let body = try JSONSerialization.data(withJSONObject: ["text": text, "channel": channel, "created": Date().timeIntervalSince1970])
+        try body.write(to: dir.appendingPathComponent("mac-draft.json"), options: .atomic)
+        resolve(true)
+      } catch { reject("typing_failed", "Could not share this draft.", error) }
+    }
+  }
+
+  @objc(saveProjectItem:day:kind:content:resolver:rejecter:)
+  func saveProjectItem(_ workspace: String, day: String, kind: String, content: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global(qos: .utility).async {
+      do {
+        guard day.range(of: #"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z"#, options: .regularExpression) != nil,
+              ["chat","image","review"].contains(kind) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let local = workspace.isEmpty && kind == "image"
+        var directory = local
+          ? try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+          : try Self.workspaceFileURL(workspace, relativePath: "")
+        for component in ["Omi", day] {
+          directory.appendPathComponent(component, isDirectory: true)
+          if !FileManager.default.fileExists(atPath: directory.path) {
+            do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false) }
+            catch let error as CocoaError where error.code == .fileWriteFileExists {}
+          }
+          let values = try directory.resourceValues(forKeys: [.isSymbolicLinkKey,.isDirectoryKey])
+          guard values.isSymbolicLink == false, values.isDirectory == true else { throw CocoaError(.fileWriteNoPermission) }
+        }
+        let file = directory.appendingPathComponent(kind + "-" + UUID().uuidString).appendingPathExtension(kind == "image" ? "png" : "json")
+        let data: Data
+        if kind == "image" {
+          guard let bytes = Data(base64Encoded: content), bytes.starts(with: [137,80,78,71,13,10,26,10]) else { throw CocoaError(.fileReadCorruptFile) }
+          data = bytes
+        } else { data = Data(content.utf8) }
+        try data.write(to: file, options: .withoutOverwriting)
+        resolve(file.absoluteString)
+      } catch { reject("project_save", "Could not save the dated project copy. " + error.localizedDescription, error) }
+    }
+  }
+
   @objc(phoneUpdates:rejecter:)
   func phoneUpdates(resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     Self.companionQueue.async {
@@ -209,7 +259,11 @@ class OmiSecureStore: NSObject {
         ? Self.companionActivityDirectory?.appendingPathComponent("activity.json") : nil
       resolve([
         "history": (try? String(contentsOf: history, encoding: .utf8)) as Any? ?? NSNull(),
-        "activity": activity.flatMap { try? String(contentsOf: $0, encoding: .utf8) } as Any? ?? NSNull(),
+        "activity": activity.flatMap { url -> String? in
+          guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                modified.timeIntervalSinceNow > -15 else { return nil }
+          return try? String(contentsOf: url, encoding: .utf8)
+        } as Any? ?? NSNull(),
       ])
     }
   }
@@ -380,7 +434,8 @@ class OmiSecureStore: NSObject {
       reject("app_action_input", "Use a short app or control name and up to 4,000 characters of text.", nil)
       return
     }
-    guard AXIsProcessTrusted() else {
+    let accessibilityOptions = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+    guard AXIsProcessTrustedWithOptions(accessibilityOptions) else {
       reject("app_access", "Allow Omi in System Settings → Privacy & Security → Accessibility, then retry the command.", nil)
       return
     }
@@ -398,6 +453,36 @@ class OmiSecureStore: NSObject {
           Self.appActionQueue.async {
             do { resolve(try AccessibleApp(pid: runningApp.processIdentifier).perform(appName: name, control: control, text: text, submit: submit)) }
             catch { reject("app_action_control", error.localizedDescription, error) }
+          }
+        }
+      }
+    }
+  }
+
+  @objc(inspectComputerApp:resolver:rejecter:)
+  func inspectComputerApp(_ app: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard !app.isEmpty, app.count <= 80, app.rangeOfCharacter(from: .controlCharacters) == nil else {
+      reject("computer_inspect_input", "Choose an app name up to 80 characters.", nil)
+      return
+    }
+    let accessibilityOptions = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+    guard AXIsProcessTrustedWithOptions(accessibilityOptions) else {
+      reject("app_access", "Allow Omi in System Settings → Privacy & Security → Accessibility, then retry the task.", nil)
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let name = app.caseInsensitiveCompare("Chrome") == .orderedSame ? "Google Chrome" : app
+      guard let url = Self.findApplication(named: name),
+            let id = Bundle(url: url)?.bundleIdentifier, id != Bundle.main.bundleIdentifier else {
+        reject("computer_inspect_target", "Choose an installed app with accessible controls, such as Safari, Chrome, Mail, or Finder.", nil)
+        return
+      }
+      DispatchQueue.main.async {
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { runningApp, error in
+          guard let runningApp, error == nil else { reject("computer_inspect_launch", "Could not open \(name).", error); return }
+          Self.appActionQueue.async {
+            do { resolve(try AccessibleApp(pid: runningApp.processIdentifier).snapshot(appName: name)) }
+            catch { reject("computer_inspect", error.localizedDescription, error) }
           }
         }
       }
@@ -552,7 +637,9 @@ class OmiSecureStore: NSObject {
       reject("browser_target", "Choose Google Chrome or Safari.", nil)
       return
     }
-    guard let action = BrowserTabCommand.Action(rawValue: action) else {
+    let copies = action.hasPrefix("new:") ? Int(action.dropFirst(4)) ?? 0 : 1
+    guard (1...12).contains(copies),
+          let action = BrowserTabCommand.Action(rawValue: action.hasPrefix("new:") ? "new" : action) else {
       reject("browser_action", "Choose a supported browser tab action.", nil)
       return
     }
@@ -564,7 +651,7 @@ class OmiSecureStore: NSObject {
     DispatchQueue.global(qos: .userInitiated).async {
       let process = Process()
       process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-      process.arguments = ["-e", BrowserTabCommand(browser: browser, action: action).script]
+      process.arguments = ["-e", BrowserTabCommand(browser: browser, action: action, copies: copies).script]
       let output = Pipe()
       process.standardOutput = output
       process.standardError = output
@@ -788,6 +875,19 @@ class OmiSecureStore: NSObject {
 
   @objc(setPreference:value:resolver:rejecter:)
   func setPreference(_ key: String, value: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    if key == "browserCorrection" {
+      guard ["Google Chrome","Safari","system"].contains(value) else { resolve(false); return }
+      do {
+        let dir = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+          .appendingPathComponent("Omi/Corrections/browser", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let note = "# Browser correction\n\nAt approval, the chosen browser for unspecified links was \(value). Current Settings take precedence. Explicit requests always win. Never replay failed actions.\n"
+        try note.write(to: dir.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+        UserDefaults.standard.set(value, forKey: "omi.preferredBrowser")
+        resolve(true)
+      } catch { reject("browser_note", "Could not save the local correction.", error) }
+      return
+    }
     UserDefaults.standard.set(value, forKey: "omi.\(key)")
     resolve(true)
   }
@@ -806,10 +906,20 @@ class OmiSecureStore: NSObject {
     }
   }
 
+  @objc(dashPreview:rejecter:)
+  func dashPreview(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let data = DashArt.image?.tiffRepresentation,
+            let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+      else { resolve(nil); return }
+      resolve("data:image/png;base64," + png.base64EncodedString())
+    }
+  }
+
   @objc(setMiniSize:resolver:rejecter:)
   func setMiniSize(_ size: NSNumber, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
     let requested = size.doubleValue
-    guard [125.0, 150.0, 190.0].contains(requested) else {
+    guard [190.0, 250.0, 320.0].contains(requested) else {
       reject("mini_size", "Choose small, medium, or large.", nil)
       return
     }
@@ -1411,6 +1521,7 @@ private struct BrowserTabCommand {
 
   let browser: Browser
   let action: Action
+  let copies: Int
 
   var script: String {
     let selectTab = browser == .chrome
@@ -1426,15 +1537,21 @@ private struct BrowserTabCommand {
     case .new:
       let newWindow = browser == .chrome ? "make new window" : "make new document"
       operation = """
+        set requestedTabs to \(copies)
+        set originalCount to 0
         if (count of windows) = 0 then
           \(newWindow)
-          set tabCount to count of tabs of front window
+          set requestedTabs to requestedTabs - 1
         else
-          make new tab at end of tabs of front window
-          set tabCount to count of tabs of front window
-          set destinationIndex to tabCount
-          \(selectTab)
+          set originalCount to count of tabs of front window
         end if
+        repeat requestedTabs times
+          make new tab at end of tabs of front window
+        end repeat
+        set tabCount to count of tabs of front window
+        if tabCount < (originalCount + \(copies)) then error "Incomplete tab creation"
+        set destinationIndex to tabCount
+        \(selectTab)
         activate
         return tabCount
         """
@@ -1600,6 +1717,29 @@ private struct AccessibleApp {
     self.pid = pid
     app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.25)
+  }
+
+  func snapshot(appName: String) throws -> [String: String] {
+    guard let window = wait(for: 3, until: { activeWindow() }) else {
+      throw NSError(domain: "OmiAppAction", code: 2, userInfo: [NSLocalizedDescriptionKey: "Bring a window in \(appName) to the front and try again."])
+    }
+    let title = string(window, kAXTitleAttribute) ?? appName
+    let entries = Array(descendants(of: window)).prefix(180).compactMap { element -> String? in
+      if string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole { return nil }
+      let role = string(element, kAXRoleAttribute) ?? "element"
+      let parts = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXHelpAttribute, kAXURLAttribute]
+        .compactMap { attribute -> String? in
+          guard let value = string(element, attribute) else { return nil }
+          let clean = value.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !clean.isEmpty else { return nil }
+          return String(clean.prefix(320))
+        }
+      guard !parts.isEmpty else { return nil }
+      var seen = Set<String>()
+      return "[\(role)] " + parts.filter { seen.insert($0).inserted }.joined(separator: " · ")
+    }
+    return ["app": appName, "window": String(title.prefix(200)), "content": entries.joined(separator: "\\n").prefix(24_000).description]
   }
 
   func perform(appName: String, control: String, text: String, submit: String) throws -> String {

@@ -9,7 +9,7 @@ const secureStore = NativeModules.OmiSecureStore as {
 };
 
 export type ProviderKind = 'OpenCode CLI' | 'OpenCode Console' | 'OpenAI' | 'Anthropic' | 'Gemini' | 'Grok' | 'Groq' | 'OpenRouter' | 'NVIDIA' | 'Ollama' | 'Custom' | 'DeepSeek' | 'Mistral' | 'Together AI' | 'Fireworks AI' | 'llama.cpp';
-export type ProviderConfig = { id: string; kind: ProviderKind; label: string; baseUrl: string; model: string };
+export type ProviderConfig = { disabled?: boolean; id: string; kind: ProviderKind; label: string; baseUrl: string; model: string };
 export const DEFAULT_OPENCODE_PROVIDER: ProviderConfig = {
   id: 'opencode-cli-default',
   kind: 'OpenCode CLI',
@@ -24,7 +24,7 @@ export type WorkStep = string | {label: string; stepID?: string; command?: strin
 export type ChatTurn = { role: 'user' | 'assistant'; text: string; timestamp?: number; work?: { steps: WorkStep[]; seconds: number } };
 export type Attachment = { path: string; name: string; kind: 'folder' | 'image' | 'file' };
 export type AttachmentContent = Attachment & { text?: string; image?: string };
-export type LocalHistory = { tasks: string[]; conversations: Record<string, ChatTurn[]>; archivedTasks?: string[] };
+export type LocalHistory = import('./companion/chatIndex').Organization & { tasks: string[]; conversations: Record<string, ChatTurn[]>; archivedTasks?: string[] };
 export type Automation = {
   id: string;
   name: string;
@@ -84,7 +84,17 @@ export const TERMINAL_PROVIDER_KEYS: Record<Exclude<ProviderKind, 'OpenCode CLI'
 };
 
 export function isFreeLocalProvider(provider: ProviderConfig): boolean {
-  return provider.kind === 'Ollama' || provider.kind === 'llama.cpp';
+  return (provider.kind === 'Ollama' || provider.kind === 'llama.cpp') &&
+    /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(provider.baseUrl) && !/:cloud$/i.test(provider.model);
+}
+
+export function endpointError(kind:ProviderKind, input:string) {
+  if(kind==='OpenCode CLI')return '';
+  const endpoint=input.trim();
+  const local=/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?:\/[a-zA-Z0-9_./~-]*)?$/i.test(endpoint);
+  if((kind==='Ollama'||kind==='llama.cpp')&&!local)return 'Use a local server here. For a hosted endpoint choose Custom.';
+  if(!local&&!/^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:\/[a-zA-Z0-9_./~-]*)?$/i.test(endpoint))return 'Use HTTPS or a localhost URL without credentials, query or fragment.';
+  return '';
 }
 
 export function providerCost(kind: ProviderKind): ProviderCost {
@@ -168,7 +178,12 @@ export async function loadLocalHistory(): Promise<LocalHistory> {
   if (!secureStore) return { tasks: [], conversations: {}, archivedTasks: [] };
   const raw = await secureStore.getPreference('localHistory');
   const saved = raw ? JSON.parse(raw) as LocalHistory : { tasks: [], conversations: {} };
-  if (!Array.isArray(saved?.tasks) || !saved.conversations || typeof saved.conversations !== 'object') {
+  if (!Array.isArray(saved?.tasks) || !saved.conversations || typeof saved.conversations !== 'object'
+    || Array.isArray(saved.conversations)
+    || ![saved.tasks, saved.folders, saved.phones, saved.archivedTasks].every(list =>
+      list == null || (Array.isArray(list) && list.every(item => typeof item === 'string')))
+    || !Object.values(saved.conversations).every(turns =>
+      Array.isArray(turns) && turns.every(turn => typeof turn?.text === 'string'))) {
     throw new Error('Omi could not read the saved chat history.');
   }
   if (saved.archivedTasks) return saved;
@@ -350,6 +365,8 @@ function streamChat(url: string, headers: Record<string, string>, payload: Recor
 }
 
 export async function askProvider(provider: ProviderConfig, turns: ChatTurn[], directory = '', mode = 'Ask', attachments: AttachmentContent[] = [], signal?: AbortSignal, progressID = '', preview?: (text: string) => void, fast = false): Promise<string> {
+  if(provider.disabled)throw new Error('This model is disabled. Enable it in Settings → Models first.');
+  if(!PROVIDERS.some(item=>item.kind===provider.kind))throw new Error('This saved provider is not supported in this build. Choose a supported model or add a compatible endpoint.');
   const images = attachments.filter(item => item.image);
   if (provider.kind === 'OpenCode CLI') {
     const run = NativeModules.OmiSecureStore?.runOpenCode;
@@ -452,13 +469,19 @@ export async function discoverModels(kind: ProviderKind, baseUrl: string, apiKey
   } else if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const response = await fetchWithTimeout(url, { headers }, 20000);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data?.error?.message ?? `Model list unavailable (${response.status}). Enter the model ID manually.`);
+  if(!response.ok){
+    const message=response.status===401||response.status===403?'Check your key and provider permissions.':response.status===429?'Quota or rate limit reached. Try again later.':'Check the endpoint or enter the model ID manually.';
+    throw new Error('Model list unavailable ('+response.status+'). '+message);
+  }
   const models = data?.data ?? data?.models ?? [];
   if (!Array.isArray(models)) return [];
-  return models.map((item: any) => typeof item === 'string' ? item : item.id ?? item.name).filter((item: unknown): item is string => typeof item === 'string').slice(0, 100);
+  const ids:string[]=models.map((item:any)=>typeof item==='string'?item:item?.id??item?.name)
+    .filter((item:unknown):item is string=>typeof item==='string'&&!!item.trim());
+  return [...new Set(ids)].slice(0,100);
 }
 
 export async function generateImage(provider: ProviderConfig, prompt: string): Promise<string> {
+  if(provider.disabled)throw new Error('This model is disabled.');
   if (provider.kind !== 'OpenAI') throw new Error('Image generation currently requires an OpenAI API provider.');
   const key = await getProviderSecret(provider.id);
   if (!key) throw new Error('Add an OpenAI API key in Settings → Models.');

@@ -125,6 +125,7 @@ export function StudioScreen({workspace, providers, onChooseWorkspace, onOpenCha
           <Field label="Or add your own idea" value={idea} onChangeText={setIdea} />
           <Primary label={storyBusy ? 'Continuing…' : 'Continue story'} disabled={storyBusy || !idea.trim()} onPress={() => generateScene(idea)} />
         </View>)}
+        <Action label="Continue in chat" onPress={() => onOpenChat('Continue this story:\n\n' + story.join('\n\n'))} />
         <Action label="Restart story" onPress={() => { setStory([]); setIdea(''); }} />
       </>}
     </View>}

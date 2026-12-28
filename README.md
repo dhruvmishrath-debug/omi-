@@ -1,7 +1,7 @@
 # Omi
 
 <p align="center">
-  <img src="assets/omi-app-icon.png" width="112" alt="Omi app icon" />
+  <img src="assets/omi-loop.png" width="112" alt="Omi C Loop logo" />
 </p>
 
 <h3 align="center">A local-first AI work assistant for your Mac, with a phone companion.</h3>
@@ -35,6 +35,8 @@ If Omi is useful to you, [star the repository](https://github.com/dhruvmishrath-
 
 - [What Omi is](#what-omi-is)
 - [Features](#features)
+- [Meet the Mini crew](#meet-the-mini-crew)
+- [Workspaces and shortcuts](#workspaces-and-shortcuts)
 - [Omi Studio](#omi-studio)
 - [Downloads and platform status](#downloads-and-platform-status)
 - [Quick start for macOS](#quick-start-for-macos)
@@ -85,6 +87,42 @@ Omi is designed around local control. You choose where project files live and wh
 | Omi Studio | Try Tiny Worlds, local CSV insights, and a sample appointment calendar without API keys. |
 | Playbooks | Use the repository’s Markdown task guides in [`skills/`](skills/README.md). |
 
+## Meet the Mini crew
+
+Pick a companion under **Settings → Mini & Avatar** on Mac. Adjust size and pin the controls there. Click the pet to open Omi, drag it to move, or use its microphone for a voice request. Click away to close the menu or typing window and keep the unsent draft.
+
+<table>
+<tr>
+<td align="center"><img src="assets/omi-mascot.png" alt="Omi" height="82" /><br/><strong>Omi</strong></td>
+<td align="center"><img src="assets/khushi.png" alt="Khushi" height="82" /><br/><strong>Khushi</strong></td>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/mitsuri.imageset/mitsuri.png" alt="Blossom" height="82" /><br/><strong>Blossom</strong></td>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/itachi.imageset/itachi.png" alt="Cinder" height="82" /><br/><strong>Cinder</strong></td>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/madara.imageset/madara.png" alt="Onyx" height="82" /><br/><strong>Onyx</strong></td>
+</tr>
+<tr>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/naruto.imageset/naruto.png" alt="Sunny" height="82" /><br/><strong>Sunny</strong></td>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/jinwoo.imageset/jinwoo.png" alt="Dusk" height="82" /><br/><strong>Dusk</strong></td>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/nezuko.imageset/nezuko.png" alt="Peony" height="82" /><br/><strong>Peony</strong></td>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/hinata.imageset/hinata.png" alt="Iris" height="82" /><br/><strong>Iris</strong></td>
+</tr>
+<tr>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/yor.imageset/yor.png" alt="Velvet" height="82" /><br/><strong>Velvet</strong></td>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/anya.imageset/anya.png" alt="Pip" height="82" /><br/><strong>Pip</strong></td>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/lightning.imageset/lightning.png" alt="Dash" height="48" /><br/><strong>Dash</strong></td>
+<td align="center"><img src="macos/Omi-macOS/Assets.xcassets/gojo.imageset/gojo.png" alt="Gojo" height="82" /><br/><strong>Gojo</strong></td>
+</tr>
+</table>
+
+Omi and Khushi keep their original animation sets. The ten character sprites run in the direction of a drag, think with a little thought bubble and work at a laptop. Dash has separate burnout, driving and drift poses. Reduced Motion limits animation. The menu keeps four actions — New chat, Recent chats, Open Omi and Hide Mini.
+
+## Workspaces and shortcuts
+
+- **Find your place.** Browse Computer Chats and Phone Chats separately, move chats into folders, undo a move and search chat history or workspace files. Dated project copies require a writable workspace. A conversation backup does not include the external workspace.
+- **Choose a layout.** In Settings → Appearance, try Classic, Studio, Focus, Journal, Console or Lounge. Combine the layout with a color theme and accent. The illustrated new chat scene stays in place.
+- **Speak or type.** Hold Fn, speak and release to submit on a supported Mac. Voice needs microphone and speech recognition permission. Hindi recognition includes a retry path.
+- **Try a local shortcut.** “Open five tabs of Safari. Search for trip ideas then open YouTube” uses browser commands. “Safari mein paanch tabs kholo” opens five tabs. One batch is limited to 12 tabs. Calls still require confirmation. Reading email, comparing results and interacting with pages need additional capabilities, approvals and verification.
+- **Correct a browser choice.** Say “Remember use Safari for links” or “Remember use Chrome for links” and confirm. Omi changes the preferred browser and saves a local note under `Omi/Corrections/browser/SKILL.md` in Application Support. This never replays a failed action. Review preferences in Settings → Browser.
+
 ## Omi Studio
 
 Open **Studio** from the sidebar for three free demos:
@@ -96,6 +134,18 @@ Open **Studio** from the sidebar for three free demos:
 The Tiny Worlds, Data Detective, and Front Desk demos make no hosted model or image-generation requests. Local models use your Mac’s compute and may need a separate model download.
 
 ## Downloads and platform status
+
+[Check GitHub Releases for available installers](https://github.com/dhruvmishrath-debug/omi-/releases)
+
+| Device | Package to look for | Availability |
+| --- | --- | --- |
+| Apple silicon Mac | Omi-macOS-arm64.dmg | Local preview, distribution signing and notarization pending |
+| Android phone | Omi-Android.apk | Companion source available, signed package pending |
+| Windows PC | Omi-Setup-1.0.0.exe | Electron companion shell, Windows build and verification pending |
+| iPhone | TestFlight or App Store | Development source only |
+
+Choose a package for your device. The GitHub source ZIP contains code, not an installer.
+
 
 ### macOS
 
@@ -389,6 +439,12 @@ Follow the VPN provider’s current security instructions. Do not expose an unau
 
 Start your website or local service in the project Terminal, then enter its local development URL in Omi’s **Browser** panel. Omi can open supported local URLs in Chrome or Safari. The selected browser must be installed, and macOS may ask you to approve Automation access.
 
+### Interactive Mac tasks
+
+In **Ask** mode, give Omi a desktop task such as “Open Safari, search YouTube for this song, play a result, then tell me what is playing.” Omi asks the selected model to plan one step at a time, uses macOS accessibility to read visible app controls, and shows progress in the chat. This works with configured model providers, including the OpenCode CLI planner; the provider still needs to support the selected request and may incur its usual costs. Choose **Full access** in the action menu to run routine steps without Omi confirmation dialogs. The first action that needs Accessibility may open the macOS permission prompt. Omi will not type passwords or one-time codes, and it pauses before actions that send messages, buy, delete, publish, or accept terms. The model can only report what Omi observed on screen.
+
+Desktop inspection sends visible accessibility text to the selected model. For a hosted model, that text may leave this Mac under the provider’s privacy and billing rules. Sign-in, secure fields, and pages that do not expose accessibility text may still need you to take over.
+
 ### Mac screen and cursor controls
 
 Computer control is optional. Install the Python requirements from the companion guide and start the host with `--screen` when you want to share/control the primary Mac display. macOS may request:
@@ -491,7 +547,10 @@ Omi is distributed under the [Apache License 2.0](LICENSE). See the license file
 
 ### Google sign-in for local profiles
 
-On macOS open **Settings → Profile → Google account**. The system browser handles consent. Omi uses a loopback callback with PKCE and keeps the refresh token in Keychain. To configure another Mac for this build, place the inner `installed` object from the matching Google desktop OAuth download in `~/Library/Application Support/Omi/google-desktop.json` with mode 600. Never commit that file. Signing out clears the local session. Local chats remain accessible on the device.
+For a distributed Mac build, use [the release wrapper](scripts/google-release.py) in place of `xcodebuild` with the same arguments. Provide `GOOGLE_DESKTOP_CLIENT_ID` to that trusted build step through a [GitHub Actions secret](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets). The wrapper validates the ID and uses temporary Xcode settings. No private client secret, refresh token or credentials file belongs in the bundle. The public client ID is readable in the built app. Check the OAuth audience and consent screen, then test on a clean Mac before distributing. [Google desktop OAuth guide](https://developers.google.com/identity/protocols/oauth2/native-app).
+
+
+On macOS open **Settings → Profile → Google account**. The system browser handles consent. Omi uses a loopback callback with PKCE and keeps the refresh token in Keychain. Google sign-in needs a Google OAuth client of type **Desktop app**. For a development override, add `GOOGLE_DESKTOP_CLIENT_ID=<client-id>` to `~/Library/Application Support/Omi/.env`. Google's PKCE flow allows the desktop client secret to be omitted; if you keep the downloaded credentials file at `~/Library/Application Support/Omi/google-desktop.json`, Omi uses its secret only when the file's client ID matches `.env`. Keep local credentials out of source control. Signing out clears the local session. Local chats remain accessible on the device.
 
 On Android use **Sign in with Google** in the native companion. Google Play services identifies the Android client configured locally in Omi’s ignored environment file by package `com.omi` and signing SHA-1 `04:A4:D5:36:4C:95:DE:95:69:B2:BE:B8:AC:DD:4B:DA:C7:69:13:03`. Check the installed build with `apksigner verify --print-certs`. Register a separate Android client for each additional signing certificate, including Play app signing. The native and Expo variants share this package and replace each other when installed with the same key. Expo Go lacks the native sign-in module. Use a native build with Google Play services.
 

@@ -1,3 +1,5 @@
+import {bases,palettes,accents,customize} from '../themes';
+import {useColorScheme} from 'react-native';
 import { GoogleAccount } from '../GoogleAccount';
 import { GoogleSync } from '../GoogleSync';
 import {
@@ -55,22 +57,15 @@ import { setStringAsync } from 'expo-clipboard';
 
 const defaults = {
   provider: 'gemini',
-  geminiModel: 'gemini-3.8-flash',
-  groqModel: 'qwen/qwen3.8-27b',
+  geminiModel: '',
+  groqModel: '',
 };
 const makeChat = () => ({
   id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
   title: 'New chat',
   turns: [],
 });
-const colors = {
-  bg: '#101015',
-  panel: '#202025',
-  line: '#39393F',
-  text: '#F2F2F2',
-  muted: '#A6A6A6',
-  accent: '#FFA36B',
-};
+const Appearance = React.createContext(null);
 const chatFile = new File(Paths.document, 'omi-phone-chats.json');
 
 async function jsonRequest(url, options, signal) {
@@ -154,6 +149,7 @@ async function groq(key, model, turns, signal) {
   return body.choices?.[0]?.message?.content || '';
 }
 function Action({ children, onPress, selected, disabled }) {
+  const {colors,s}=useContext(Appearance);
   return (
     <Pressable
       accessibilityRole="button"
@@ -169,13 +165,14 @@ function Action({ children, onPress, selected, disabled }) {
 }
 export default function PhoneChat({ children }) {
   const account = useContext(GoogleAccount);
+  const [page, setPage] = useState('chat');
   const [syncStatus, setSyncStatus] = useState('');
   const [mac, setMac] = useState(false),
     [keyboard, setKeyboard] = useState(false),
     [mode, setMode] = useState('Ask');
   const { width, height } = useWindowDimensions();
   const fullHeight = useRef(height);
-  if (!keyboard) fullHeight.current = Math.max(fullHeight.current, height);
+  if (!keyboard) fullHeight.current = height;
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const input = useRef(null);
   useEffect(() => {
@@ -208,11 +205,25 @@ export default function PhoneChat({ children }) {
 
   const [settings, setSettings] = useState(defaults),
     [keys, setKeys] = useState({ gemini: '', groq: '' });
+  const system=useColorScheme();
+  const [appearance,setAppearance]=useState('dark');
+  useEffect(()=>{AsyncStorage.getItem('omi.phone.appearance').then(value=>{if(value)setAppearance(value);}).catch(()=>{});},[]);
+  const [base,tint]=appearance.split('/');
+  const resolved=base==='system'?(system==='light'?'light':'dark'):bases.includes(base)?base:'dark';
+  const colors=React.useMemo(()=>{
+    const palette=Object.prototype.hasOwnProperty.call(accents,tint)?customize(resolved,tint):palettes[resolved];
+    return {...palette,bg:palette.app};
+  },[resolved,tint]);
+  const s=React.useMemo(()=>makeStyles(colors),[colors]);
+  const chooseAppearance=value=>{
+    setAppearance(value);
+    AsyncStorage.setItem('omi.phone.appearance',value).catch(()=>setError('Could not save appearance.'));
+  };
+  const historyReadable = useRef(false);
   const [chats, setChats] = useState([]),
     [active, setActive] = useState(null),
     [ready, setReady] = useState(false);
-  const [page, setPage] = useState('chat'),
-    [draft, setDraft] = useState(''),
+  const [draft, setDraft] = useState(''),
     [images, setImages] = useState([]),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
@@ -233,6 +244,8 @@ export default function PhoneChat({ children }) {
           SecureStore.getItemAsync('omi.phone.groq'),
         ]);
         const items = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(items) || !items.every(item=>item && Array.isArray(item.turns))) throw new Error('Unreadable chats');
+        historyReadable.current = true;
         setChats(items);
         setActive(items[0]?.id || null);
         setSettings({ ...defaults, ...(saved ? JSON.parse(saved) : {}) });
@@ -245,7 +258,7 @@ export default function PhoneChat({ children }) {
     })();
   }, []);
   useEffect(() => {
-    if (ready && chats.length) {
+    if (ready && historyReadable.current && chats.length) {
       try {
         chatFile.write(JSON.stringify(chats));
       } catch {
@@ -255,7 +268,7 @@ export default function PhoneChat({ children }) {
   }, [chats, ready]);
   useEffect(() => {
     const id = account?.profile?.id;
-    if (!id || !ready || busy) return;
+    if (!id || !ready || !historyReadable.current || busy) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
@@ -360,6 +373,7 @@ export default function PhoneChat({ children }) {
         if (!recorder.uri) throw new Error('No recording captured.');
         const key = settings.provider === 'gemini' ? keys.gemini.trim() : '';
         let transcript;
+        if (key && !settings.geminiModel?.trim()) throw new Error('Enter a Gemini model ID in Settings.');
         if (key) {
           const data = await new File(recorder.uri).base64();
           const body = await jsonRequest(
@@ -442,11 +456,12 @@ export default function PhoneChat({ children }) {
     setError('');
   }
   async function send() {
+    if (!historyReadable.current) return setError('Chat storage unavailable. Reopen Omi before sending.');
     if (pending.current || (!draft.trim() && !images.length)) return;
     const provider = settings.provider,
       key = keys[provider].trim();
-    if (!key) {
-      setError('Add your API key in Settings to start chatting.');
+    if (!key || !settings[provider+'Model']?.trim()) {
+      setError('Enter an API key and a model ID available to your account. Provider charges may apply.');
       setPage('settings');
       return;
     }
@@ -589,7 +604,7 @@ export default function PhoneChat({ children }) {
         placeholder={
           mode === 'Plan' ? 'What would you like to plan?' : 'Ask Omi anything…'
         }
-        placeholderTextColor="#aaaab4"
+        placeholderTextColor={colors.muted}
         selectionColor={colors.accent}
         style={[s.input, home && { minHeight: 72 }]}
         editable={!locked}
@@ -629,7 +644,7 @@ export default function PhoneChat({ children }) {
             { color: colors.accent, size: 17 },
           )}
           <Text style={s.label}>{mode}</Text>
-          <ChevronDown size={14} color="#bbb" />
+          <ChevronDown size={14} color={colors.muted} />
         </Pressable>
         <View style={{ flex: 1 }} />
         <Pressable
@@ -659,15 +674,15 @@ export default function PhoneChat({ children }) {
           onPress={busy ? () => pending.current?.abort() : send}
         >
           {busy ? (
-            <Square size={19} fill="#101015" color="#101015" />
+            <Square size={19} fill={colors.onAccent} color={colors.onAccent} />
           ) : (
-            <ArrowUp color="#101015" strokeWidth={2.6} />
+            <ArrowUp color={colors.onAccent} strokeWidth={2.6} />
           )}
         </Pressable>
       </View>
     </View>
   );
-  return (
+  return (<Appearance.Provider value={{colors,s}}>
     <View
       style={[
         s.root,
@@ -692,7 +707,7 @@ export default function PhoneChat({ children }) {
           />
         </View>
       )}
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle={['light','white'].includes(resolved)&&!wallpaper?'dark-content':'light-content'} />
       <View style={[s.row, { paddingHorizontal: 10, paddingVertical: 6 }]}>
         <Pressable
           disabled={locked}
@@ -743,7 +758,7 @@ export default function PhoneChat({ children }) {
                 paddingHorizontal: 10,
                 paddingVertical: 8,
                 borderRadius: 20,
-                backgroundColor: mac === !!i ? '#493127' : 'transparent',
+                backgroundColor: mac === !!i ? colors.warm : 'transparent',
               }}
             >
               <Text
@@ -800,7 +815,7 @@ export default function PhoneChat({ children }) {
         </Pressable>
       </View>
       <View style={{ flex: 1, display: mac ? 'flex' : 'none' }}>
-        {children}
+        {React.cloneElement(children,{palette:colors,visible:mac})}
       </View>
       <KeyboardAvoidingView
         style={[
@@ -842,6 +857,17 @@ export default function PhoneChat({ children }) {
                 {account?.label || 'Sign in'}
               </Action>
             </View>
+            <Text style={s.label}>Appearance</Text>
+            <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+              {['system',...bases].map(item=><Action key={item} selected={base===item} onPress={()=>chooseAppearance(item)}>{item==='olive'?'Olive green':item[0].toUpperCase()+item.slice(1)}</Action>)}
+            </View>
+            <Text style={s.label}>Accent · {tint||'Default'}</Text>
+            <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+              {Object.keys(accents).map(key=><Pressable key={key} accessibilityRole="radio" accessibilityLabel={key} accessibilityState={{checked:key===tint}} onPress={()=>chooseAppearance(base+'/'+key)}
+                style={{width:44,height:44,borderRadius:22,alignItems:'center',justifyContent:'center',backgroundColor:customize(resolved,key).accent}}>
+                <Text style={{color:customize(resolved,key).onAccent}}>{key===tint?'✓':''}</Text>
+              </Pressable>)}
+            </View>
             <Text style={s.muted}>
               Your keys are stored securely on this device. Choose the provider
               for Phone chats.
@@ -860,6 +886,7 @@ export default function PhoneChat({ children }) {
                 Groq
               </Action>
             </View>
+            <Text style={s.muted}>Use a model ID from your provider. Free quotas vary. Chat, images and voice may incur charges.</Text>
             {['gemini', 'groq'].map(provider => (
               <View key={provider} style={s.card}>
                 <Text style={s.label}>
@@ -931,7 +958,7 @@ export default function PhoneChat({ children }) {
                       style={s.round}
                       onPress={() => removeChat(c.id)}
                     >
-                      <Trash2 color="#aaa" size={19} />
+                      <Trash2 color={colors.muted} size={19} />
                     </Pressable>
                   </View>
                 ))}
@@ -1054,7 +1081,7 @@ export default function PhoneChat({ children }) {
                           hitSlop={10}
                           onPress={() => setStringAsync(item.text)}
                         >
-                          <Copy size={17} color="#aaa" />
+                          <Copy size={17} color={colors.muted} />
                         </Pressable>
                       </View>
                       {item.images.map((image, i) => (
@@ -1091,13 +1118,13 @@ export default function PhoneChat({ children }) {
               {
                 margin: 7,
                 borderRadius: 24,
-                backgroundColor: '#1c1c21',
+                backgroundColor: colors.panel,
                 paddingVertical: 9,
               },
             ]}
           >
             {tabs.map(([key, title, Icon]) => {
-              const color = page === key ? colors.accent : '#B6B6BF';
+              const color = page === key ? colors.accent : colors.secondary;
               return (
                 <Pressable
                   accessibilityRole="tab"
@@ -1116,9 +1143,10 @@ export default function PhoneChat({ children }) {
         )}
       </KeyboardAvoidingView>
     </View>
+  </Appearance.Provider>
   );
 }
-const s = StyleSheet.create({
+const makeStyles=colors=>StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   wallpaper: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   round: {
@@ -1136,13 +1164,13 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     minHeight: 40,
     borderRadius: 25,
-    backgroundColor: '#29292e',
+    backgroundColor: colors.elevated,
   },
   action: { padding: 14, borderRadius: 15, backgroundColor: colors.panel },
   selected: {
-    backgroundColor: '#3C2B23',
+    backgroundColor: colors.warm,
     borderWidth: 1,
-    borderColor: '#825336',
+    borderColor: colors.ring,
   },
   actionText: { color: colors.text, fontWeight: '600', fontSize: 14 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
@@ -1153,7 +1181,7 @@ const s = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.6,
   },
-  muted: { color: '#b5b5bd', fontSize: 14, lineHeight: 21 },
+  muted: { color: colors.secondary, fontSize: 14, lineHeight: 21 },
   message: { padding: 14, gap: 10, alignSelf: 'stretch' },
   user: {
     alignSelf: 'flex-end',
@@ -1169,7 +1197,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#d68a59',
     borderRadius: 24,
-    backgroundColor: 'rgba(31,31,38,0.93)',
+    backgroundColor: colors.panel,
     boxShadow: '0 0 15px rgba(255,144,72,0.13)',
   },
   input: {
@@ -1186,7 +1214,7 @@ const s = StyleSheet.create({
     right: 8,
     top: 4,
     color: 'white',
-    backgroundColor: '#222',
+    backgroundColor: colors.panel,
     paddingHorizontal: 6,
     borderRadius: 10,
   },

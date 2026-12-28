@@ -23,7 +23,7 @@ $env:OMI_MODEL = "llama3.2:3b"
 npm start
 ```
 
-The first launch may ask Windows Firewall about local access. The desktop shell only connects to the host on this computer. Keep the listener local; do not expose port 8765 to the public internet.
+The first launch may ask Windows Firewall about local access. The desktop shell only connects to the host on this computer. Keep the listener local; the shell uses an ephemeral loopback port. Do not forward it to the public internet.
 
 ## Build the installer
 
@@ -48,3 +48,8 @@ The application reads the model name at launch. Use `ollama list` to see install
 ## Current limits
 
 This is the first Windows desktop shell around Omi Companion, not a full port of all native macOS tools. macOS-only features such as AppleScript automation, Keychain, native dictation, and the floating mini avatar are not included. Windows screen capture/control and phone-to-PC access over the public internet need a separate secure relay and consent flow; they are not enabled by this local shell.
+
+
+## Packaging checks
+
+Run `node --test windows/omi-desktop/startup.test.cjs` from the repository root. These tests simulate the local startup handshake and check package inputs. On a Windows PC, also verify the NSIS installer, first launch, local chat, an explicitly selected test folder in Plan and Code modes, and shutdown. Python and Ollama are separate prerequisites. The Mac Mini, Fn integration and native Apple automation are not included.

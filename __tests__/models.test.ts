@@ -190,3 +190,20 @@ test('Code mode without a workspace fails before launching the agent', async () 
   ).rejects.toThrow(/Choose a workspace/);
   expect(runMyAgent).not.toHaveBeenCalled();
 });
+
+test('disabled connections fail before a model request or key lookup',async()=>{
+  const read=jest.mocked(NativeModules.OmiSecureStore.getSecret);
+  read.mockClear();
+  await expect(askProvider({...ollama,disabled:true},[])).rejects.toThrow('disabled');
+  expect(read).not.toHaveBeenCalled();
+});
+
+test('discovery ignores malformed and duplicate models and explains quota errors',async()=>{
+  const fetchMock=jest.spyOn(globalThis,'fetch');
+  try{
+    fetchMock.mockResolvedValueOnce({ok:true,json:async()=>({data:[null,{},'alpha',{id:'alpha'},{name:'beta'}]})} as Response);
+    expect(await discoverModels('Custom','http://localhost:9090/v1','')).toEqual(['alpha','beta']);
+    fetchMock.mockResolvedValueOnce({ok:false,status:429,json:async()=>({})} as Response);
+    await expect(discoverModels('Custom','http://localhost:9090/v1','')).rejects.toThrow('Quota');
+  }finally{fetchMock.mockRestore();}
+});

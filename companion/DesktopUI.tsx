@@ -1,36 +1,36 @@
+import {localDate} from './chatIndex';
+import type {LocalHistory} from '../models';
 import {GoogleAccount} from './GoogleAccount';
 import React, {createContext, useContext, useState} from 'react';
 import {
-  Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  Image, NativeModules, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type PressableProps, type StyleProp, type ViewStyle,
 } from 'react-native';
 import {OmiIcon, type OmiIconName} from './OmiIcon';
 
 export type Screen = 'home' | 'history' | 'library' | 'images' | 'automations' | 'settings';
 export type Panel = 'Chat' | 'Activity' | 'Files' | 'Terminal' | 'Browser';
-export type Mascot = 'omi' | 'khushi';
-export const avatarImages = {omi: require('../assets/omi-mascot.png'), khushi: require('../assets/khushi.png')};
+export const petLabels={omi:'Omi',khushi:'Khushi',mitsuri:'Blossom',itachi:'Cinder',madara:'Onyx',naruto:'Sunny',jinwoo:'Dusk',nezuko:'Peony',hinata:'Iris',yor:'Velvet',anya:'Pip',lightning:'Dash',gojo:'Gojo'} as const;
+export type Mascot=keyof typeof petLabels;
+export function isMascot(value:unknown):value is Mascot{return typeof value==='string' && Object.hasOwn(petLabels,value);}
+export const petName=(id:Mascot)=>petLabels[id];
+export const avatarImages = {omi: require('../assets/omi-mascot.png'), khushi: require('../assets/khushi.png'),mitsuri:require('../macos/Omi-macOS/Assets.xcassets/mitsuri.imageset/mitsuri.png'),itachi:require('../macos/Omi-macOS/Assets.xcassets/itachi.imageset/itachi.png'),madara:require('../macos/Omi-macOS/Assets.xcassets/madara.imageset/madara.png'),naruto:require('../macos/Omi-macOS/Assets.xcassets/naruto.imageset/naruto.png'),jinwoo:require('../macos/Omi-macOS/Assets.xcassets/jinwoo.imageset/jinwoo.png'),nezuko:require('../macos/Omi-macOS/Assets.xcassets/nezuko.imageset/nezuko.png'),hinata:require('../macos/Omi-macOS/Assets.xcassets/hinata.imageset/hinata.png'),yor:require('../macos/Omi-macOS/Assets.xcassets/yor.imageset/yor.png'),anya:require('../macos/Omi-macOS/Assets.xcassets/anya.imageset/anya.png'),gojo:require('../macos/Omi-macOS/Assets.xcassets/gojo.imageset/gojo.png'),lightning:require('../macos/Omi-macOS/Assets.xcassets/lightning.imageset/lightning.png')};
 
-export const palettes = {
-  dark: {
-    app: '#1B1B1E', sidebar: '#141416', panel: '#242426', elevated: '#29292C',
-    hover: '#2E2E32', line: '#303034', outline: '#414145', text: '#F6F4F2',
-    secondary: '#CECCCF', muted: '#A09FA6', accent: '#FFB582', warm: '#3A2B24',
-    ring: '#986346', onAccent: '#291A12', mint: '#86CDB5', blue: '#8BBBF0', purple: '#C1AAF6',
-  },
-  night: {
-    app: '#191714', sidebar: '#12110F', panel: '#24211D', elevated: '#2B2723',
-    hover: '#342F29', line: '#332F29', outline: '#484039', text: '#F3EBDF',
-    secondary: '#D2C9BA', muted: '#B1A595', accent: '#F6B777', warm: '#3B2B1F',
-    ring: '#95633F', onAccent: '#22160F', mint: '#99C6AB', blue: '#A2B9E4', purple: '#CAB2E2',
-  },
-  light: {
-    app: '#FCFBFA', sidebar: '#F4F3F1', panel: '#FFFFFF', elevated: '#F4F3F1',
-    hover: '#EAE8E5', line: '#E6E4E1', outline: '#D6D3CF', text: '#242329',
-    secondary: '#504D52', muted: '#6F6B71', accent: '#AC4B18', warm: '#FBE8DC',
-    ring: '#D47B4B', onAccent: '#FFFFFF', mint: '#18765C', blue: '#286BA9', purple: '#734BA9',
-  },
-};
+let dashPreview: Promise<string | null> | undefined;
+export function PetImage({id,style}:{id:Mascot;style:React.ComponentProps<typeof Image>['style']}) {
+  const [uri,setUri]=useState<string|null>(null);
+  React.useEffect(()=>{
+    if(id!=='lightning'||!NativeModules.OmiSecureStore?.dashPreview)return;
+    let active=true;
+    dashPreview ??= NativeModules.OmiSecureStore.dashPreview();
+    dashPreview?.then(value=>{if(active)setUri(value);}).catch(()=>{dashPreview=undefined;});
+    return ()=>{active=false;};
+  },[id]);
+  return <Image source={id==='lightning'&&uri?{uri}:avatarImages[id]} style={style}/>;
+}
+
+import {palettes} from './themes';
+export {palettes};
 export const DesktopTheme = createContext(palettes.dark);
 export const usePalette = () => useContext(DesktopTheme);
 
@@ -75,6 +75,10 @@ const links: {screen: Screen; title: string; icon: OmiIconName}[] = [
 ];
 
 type SidebarProps = {
+  history:LocalHistory; phones:Set<string>; today:string[]; latest:(id:string)=>number;
+  folder?:string; workspace:string; ready:boolean; files:string[];
+  onFile:(path:string)=>void;onPlugins:()=>void;onWorkspace:()=>void;
+  onFolder:(name?:string)=>void;onCreate:(name:string)=>boolean;onMove:(id:string,name?:string)=>void;onUndo?:()=>void;
   screen: Screen; rail: boolean; compact: boolean; overlay: boolean; mascot: Mascot;
   tasks: string[]; selectedTask: string | null; runningTask: string | null;
   query: string; setQuery: (text: string) => void; searching: boolean;
@@ -83,11 +87,22 @@ type SidebarProps = {
   onMini: () => void; onProfile: () => void;
 };
 
-export function Sidebar({screen, rail, compact, overlay, mascot, tasks, selectedTask, runningTask,
+export function Sidebar({history,phones,today,latest,folder,workspace,ready,files,onFile,onPlugins,onWorkspace,onFolder,onCreate,onMove,onUndo,screen, rail, compact, overlay, mascot, tasks, selectedTask, runningTask,
   query, setQuery, searching, onSearch, onCloseSearch, onToggle, onNew, onTask, onScreen, onMini, onProfile}: SidebarProps) {
   const p = usePalette();
   const account = React.useContext(GoogleAccount);
-  const miniName = mascot === 'omi' ? 'Omi' : 'Khushi';
+  const [closed,setClosed]=useState<Set<string>>(new Set(['phone','workspace']));
+  const [moving,setMoving]=useState<string>();
+  const [creating,setCreating]=useState(false);
+  const [name,setName]=useState('');
+  const [invalid,setInvalid]=useState(false);
+  const folders=history.folders??[];
+  const create=()=>{
+    if(!ready||!onCreate(name)){setInvalid(true);return;}
+    if(moving)onMove(moving,name.trim());
+    setMoving(undefined);setCreating(false);setName('');setInvalid(false);
+  };
+  const miniName = petName(mascot);
   const nav = (name: OmiIconName, title: string, act: () => void, selected = false, keys?: string) =>
     <SurfaceButton key={title} accessibilityLabel={rail && title === 'Automations' ? 'More' : title}
       accessibilityState={{selected}} tooltip={rail ? title : undefined} onPress={act}
@@ -96,53 +111,103 @@ export function Sidebar({screen, rail, compact, overlay, mascot, tasks, selected
       {!rail && <Text numberOfLines={1} style={[s.navText, {color: selected ? p.text : p.secondary}]}>{title}</Text>}
       {!rail && keys && <Text style={[s.keys, {color: p.muted}]}>{keys}</Text>}
     </SurfaceButton>;
+  const section=(id:string,label:string,items:string[],dated=false)=>{
+    const open=!closed.has(id);
+    return <View key={id}>
+      <SurfaceButton accessibilityLabel={label} accessibilityState={{expanded:open}} onPress={()=>{
+        const next=new Set(closed);if(open)next.add(id);else next.delete(id);setClosed(next);
+      }} style={[s.navRow,{gap:6}]}>
+        <OmiIcon name={open?'chevronDown':'chevronRight'} color={p.muted} size={13}/>
+        <Text numberOfLines={1} style={[s.section,{flex:1,color:p.secondary}]}>{label}</Text>
+        <Text style={[s.section,{color:p.muted}]}>{items.length}</Text>
+      </SurfaceButton>
+      {open && !items.length && <Text style={[s.empty,{color:p.muted}]}>No chats here yet</Text>}
+      {open && items.map((task,i)=>{
+        const active=screen==='home'&&selectedTask===task;
+        const day=localDate(latest(task));
+        const source=phones.has(task)?'Phone':'Computer';
+        return <View key={task}>
+          {dated && (!i||day!==localDate(latest(items[i-1]))) && <Text style={[s.section,{color:p.muted,marginLeft:12,marginVertical:5}]}>{day}</Text>}
+          <View style={{flexDirection:'row',alignItems:'center'}}>
+            <SurfaceButton accessibilityLabel={source+' chat '+task} accessibilityState={{selected:active,busy:task===runningTask}}
+              tooltip={source+' · '+task} onPress={()=>onTask(task)} style={[s.navRow,s.recentRow,{flex:1},active&&{backgroundColor:p.warm}]}>
+              <OmiIcon name={task===runningTask?'activity':'chat'} size={14} color={active?p.accent:p.muted}/>
+              <Text numberOfLines={1} style={[s.recentText,{color:active?p.accent:p.text}]}>{task}</Text>
+              {id!=='phone'&&id!=='computer'&&<Text style={{fontSize:10,color:p.muted}}>{source==='Phone'?'Phone':'Mac'}</Text>}
+            </SurfaceButton>
+            {ready&&<IconButton name="folder" size={14} label={'Move '+task+' to folder'} onPress={()=>{setMoving(task);setCreating(false);}}/>}
+          </View>
+          {moving===task&&<View style={{backgroundColor:p.panel,padding:5,borderRadius:8}}>
+            {folders.map(item=>nav('folder','Move to '+item,()=>{onMove(task,item);setMoving(undefined);},history.membership?.[task]===item))}
+            {nav('close','Remove from folder',()=>{onMove(task);setMoving(undefined);})}
+            {nav('close','Cancel move',()=>setMoving(undefined))}
+          </View>}
+        </View>;
+      })}
+    </View>;
+  };
   return <View style={[s.sidebar, {backgroundColor: p.sidebar, borderColor: p.line, width: compact ? 213 : 238},
     rail && s.rail, overlay && s.drawer]}>
     <View style={[s.brand, rail && s.center]}>
       {!rail && <SurfaceButton accessibilityLabel="Home" onPress={() => onScreen('home')} style={s.brandButton} hoverStyle={{opacity: .8}}>
-        <Image source={avatarImages.omi} style={s.logo} />
+        <Image source={require('../assets/omi-loop.png')} style={s.logo} accessible={false} />
         <Text style={[s.wordmark, {color: p.text}]}>omi</Text>
       </SurfaceButton>}
       <IconButton name="sidebar" label={rail ? 'Show sidebar' : 'Collapse sidebar'} onPress={onToggle} size={18} />
     </View>
-    <SurfaceButton accessibilityLabel="New task" tooltip="New task  ⌘N" onPress={onNew}
+    <SurfaceButton accessibilityLabel="New task" tooltip="New chat  ⌘N" onPress={onNew}
       hoverStyle={{borderColor: p.ring}} style={[s.navRow, s.newTask, rail && s.center, {backgroundColor: p.warm, borderColor: p.accent + '30'}]}>
       <OmiIcon name="plus" size={19} color={p.accent} />
-      {!rail && <><Text style={[s.navText, {fontWeight: '600', color: p.accent}]}>New task</Text>
+      {!rail && <><Text style={[s.navText, {fontWeight: '600', color: p.accent}]}>New chat</Text>
         <Text style={[s.keys, {color: p.accent}]}>⌘N</Text></>}
     </SurfaceButton>
     <ScrollView style={s.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       {rail && nav('home', 'Home', () => onScreen('home'), screen === 'home')}
       {!rail && searching ? <View style={[s.navRow, s.search, {backgroundColor: p.panel, borderColor: p.ring}]}>
         <OmiIcon name="search" size={16} color={p.muted} />
-        <TextInput autoFocus accessibilityLabel="Search tasks" placeholder="Search tasks" value={query}
+        <TextInput autoFocus accessibilityLabel="Search tasks" placeholder="Chats and files" value={query}
           placeholderTextColor={p.muted} style={[s.input, {color: p.text}]} onChangeText={setQuery}
           onSubmitEditing={() => { if (tasks[0]) onTask(tasks[0]); }}
           onKeyPress={({nativeEvent}) => { if (nativeEvent.key === 'Escape') onCloseSearch(); }} />
         <IconButton name="close" label="Close search" size={14} onPress={onCloseSearch} />
       </View> : nav('search', 'Search', onSearch, false, '⌘K')}
-      {(!searching || rail) && links.map(item => nav(item.icon, item.title, () => onScreen(item.screen), screen === item.screen))}
-      {!rail && <View style={[s.recent, {borderColor: p.line}]}>
-        <View style={s.recentHeader}>
-          <Text style={[s.section, {color: p.muted}]}>{searching ? 'Search results' : 'Recent chats'}</Text>
-          <IconButton name="chevronRight" label="Open chat history" size={14} onPress={() => onScreen('history')} />
-        </View>
-        {tasks.map(task => {
-          const active = screen === 'home' && task === selectedTask;
-          return <SurfaceButton key={task} accessibilityState={{selected: active, busy: task === runningTask}} accessibilityLabel={task} tooltip={task} onPress={() => onTask(task)}
-            style={[s.navRow, s.recentRow, active && {backgroundColor: p.elevated}]}>
-            <OmiIcon name={task === runningTask ? 'activity' : 'chat'} size={15} color={active || task === runningTask ? p.accent : p.muted} />
-            <Text numberOfLines={1} style={[s.recentText, active && {fontWeight: '600'}, {color: active ? p.text : p.secondary}]}>{task}</Text>
-          </SurfaceButton>;
-        })}
-        {!tasks.length && <Text style={[s.empty, {color: p.muted}]}>{query.trim() ? 'No matching chats' : 'Your chats will appear here.'}</Text>}
+      {(!searching||rail)&&<>
+        {nav('folder',workspace.split('/').pop()||'Workspace',onWorkspace)}
+        {nav('layers','Plugins',onPlugins)}
+        {links.map(item=>nav(item.icon,item.title,()=>onScreen(item.screen),screen===item.screen))}
+      </>}
+      {!rail&&<View style={[s.recent,{borderColor:p.line}]}>
+        {ready&&(!searching||moving)&&nav('plus','New folder',()=>{setCreating(true);setInvalid(false);})}
+        {creating&&<View>
+          <View style={[s.navRow,s.search,{borderColor:p.ring}]}>
+            <TextInput autoFocus accessibilityLabel="Folder name" maxLength={48} placeholder="Folder name" placeholderTextColor={p.muted} value={name} onChangeText={setName} style={[s.input,{color:p.text}]} onSubmitEditing={create}/>
+            <IconButton name="check" label="Create folder" onPress={create}/>
+            <IconButton name="close" label="Cancel folder" onPress={()=>setCreating(false)}/>
+          </View>
+          {invalid&&<Text style={{color:p.accent}}>Enter a unique folder name.</Text>}
+        </View>}
+        {onUndo&&nav('chevronLeft','Undo move',onUndo)}
+        {searching?<>{section('search','Chat results',tasks)}
+          <Text style={[s.section,{color:p.muted,margin:10}]}>Workspace files</Text>
+          {files.map(path=>nav('files',path,()=>onFile(path)))}
+        </>:<>
+          {folder&&nav('close','Saving to '+folder,()=>onFolder(undefined),true)}
+          {section('computer','Computer Chats',tasks.filter(t=>!phones.has(t)))}
+          {section('phone','Phone Chats',tasks.filter(t=>phones.has(t)))}
+          {section('today','Today',tasks.filter(t=>today.includes(t)).slice(0,8))}
+          {!!workspace&&section('workspace','In this workspace',tasks.filter(t=>history.projects?.[t]===workspace),true)}
+          {folders.map(item=><View key={item}>
+            {nav('folder',item,()=>{onFolder(item);onNew();},folder===item)}
+            {folder===item&&section('folder','Saved chats',tasks.filter(t=>history.membership?.[t]===item),true)}
+          </View>)}
+        </>}
       </View>}
     </ScrollView>
     <View style={[s.bottom, {borderColor: p.line}]}>
       <SurfaceButton style={[s.navRow, s.mini, rail && s.center, {backgroundColor: p.panel, borderColor: p.line}]}
         onPress={onMini} tooltip="Mini & Avatar" accessibilityLabel="Mini & Avatar">
-        <Image source={avatarImages[mascot]} style={s.avatar} />
-        {!rail && <><View style={s.grow}><Text style={[s.name, {color: p.text}]}>{miniName}</Text>
+        <PetImage id={mascot} style={s.avatar} />
+        {!rail && <><View style={s.grow}><Text numberOfLines={1} style={[s.name, {color: p.text}]}>{miniName}</Text>
           <Text style={[s.caption, {color: p.muted}]}>Mini &amp; Avatar</Text></View>
           <OmiIcon name="chevronRight" color={p.muted} size={15} /></>}
       </SurfaceButton>
@@ -190,9 +255,9 @@ export function Toolbar({width, panel, onPanel, workspace, onWorkspace, onOption
 export function Landscape({mascot, width, onPress, background = true}: {mascot: Mascot; width: number; onPress?: () => void; background?: boolean}) {
   const height = width * 156 / 600;
   const size = height * (mascot === 'khushi' ? .54 : .46);
-  const character = <Image source={avatarImages[mascot]} style={{width: size, height: size, resizeMode: 'contain'}} />;
+  const character = <PetImage id={mascot} style={{width: size, height: size, resizeMode: 'contain'}} />;
   const position: ViewStyle = {position: 'absolute', bottom: height * .27, alignSelf: 'center'};
-  return <View style={{width, height, alignSelf: 'center'}}>
+  return <View testID="new-chat-scene" style={{width, height, alignSelf: 'center'}}>
     {background && <Image source={require('../assets/omi-dusk.png')} style={{width, height}} accessible={false}/>}
     {onPress
       ? <SurfaceButton style={position} tooltip="Choose your avatar" accessibilityLabel="Choose your avatar"
@@ -222,18 +287,18 @@ export function Starters({onChoose, onImages}: {
 
 export function AvatarPicker({value, onChange}: {value: Mascot; onChange: (value: Mascot) => void}) {
   const p = usePalette();
-  return <View style={s.picker}>
-    {(['omi', 'khushi'] as const).map(key => {
+  return <View accessibilityLabel="Mini companions" style={s.picker}>
+    {(Object.keys(petLabels) as Mascot[]).map(key => {
       const selected = key === value;
-      const label = key === 'omi' ? 'Omi' : 'Khushi';
+      const label = petName(key);
       return <SurfaceButton key={key} accessibilityRole="radio" accessibilityLabel={label}
         accessibilityState={{checked: selected}} onPress={() => onChange(key)}
         hoverStyle={{borderColor: p.ring}} style={[s.choice, {backgroundColor: selected ? p.warm : p.panel, borderColor: selected ? p.accent : p.outline}]}>
         <View style={[s.radio, {borderColor: selected ? p.accent : p.muted, backgroundColor: selected ? p.accent : undefined}]}>
           {selected && <OmiIcon name="check" color={p.onAccent} size={13} />}
         </View>
-        <Image source={avatarImages[key]} style={s.portrait}/>
-        <Text style={[s.choiceName, {color: selected ? p.accent : p.text}]}>{label}</Text>
+        <PetImage id={key} style={s.portrait}/>
+        <Text numberOfLines={2} style={[s.choiceName, {color: selected ? p.accent : p.text}]}>{label}</Text>
       </SurfaceButton>;
     })}
   </View>;
@@ -245,8 +310,8 @@ const s = StyleSheet.create({
   drawer: {position: 'absolute', top: 0, bottom: 0, left: 0, zIndex: 13, shadowOpacity: .18, shadowRadius: 16, shadowOffset: {width: 6, height: 0}},
   scroll: {flex: 1, minHeight: 0},
   brand: {height: 53, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 6, marginBottom: 8},
-  brandButton: {flexDirection: 'row', alignItems: 'center', gap: 8},
-  logo: {width: 27, height: 36, resizeMode: 'contain'},
+  brandButton: {flexDirection: 'row', alignItems: 'center', gap: 5},
+  logo: {width: 36, height: 36, resizeMode: 'contain'},
   wordmark: {fontSize: 22, fontWeight: '700', letterSpacing: -.9},
   icon: {minWidth: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 8},
   navRow: {flexDirection: 'row', alignItems: 'center', minHeight: 36, borderRadius: 9, gap: 10, paddingHorizontal: 10, marginBottom: 2},
@@ -277,8 +342,8 @@ const s = StyleSheet.create({
   starters: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 16},
   starter: {flexDirection: 'row', alignItems: 'center', borderRadius: 18, borderWidth: 1, paddingHorizontal: 14, minHeight: 36, gap: 8},
   picker: {flexDirection: 'row', gap: 14, flexWrap: 'wrap', marginTop: 16, marginBottom: 14},
-  choice: {flexGrow: 1, flexBasis: 140, borderWidth: 1.5, borderRadius: 16, alignItems: 'center', paddingVertical: 20, gap: 12},
+  choice: {flexGrow:1, flexBasis:136, maxWidth:208, borderWidth: 1.5, borderRadius: 16, alignItems: 'center', paddingTop:18,paddingBottom:10,paddingHorizontal:6,gap:10},
   radio: {position: 'absolute', top: 14, right: 14, width: 18, height: 18, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
-  portrait: {width: 90, height: 94, resizeMode: 'contain'},
-  choiceName: {fontSize: 15, fontWeight: '600'},
+  portrait: {width: 105, height: 111, resizeMode: 'contain'},
+  choiceName: {fontSize:13, lineHeight:17,minHeight:34,textAlign:'center',fontWeight:'600'},
 });

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 let hostProcess;
 let mainWindow;
 let hostOutput = '';
+let hostOrigin = '';
 let hostKey = '';
 let starting = false;
 
@@ -27,7 +28,7 @@ function startHost(workspace = '') {
   }
   const python = process.env.OMI_PYTHON || 'py';
   const args = python === 'py' ? ['-3', host] : [host];
-  const hostArgs = [...args, '--model', process.env.OMI_MODEL || 'llama3.2:3b'];
+  const hostArgs = [...args, '--port', '0', '--model', process.env.OMI_MODEL || 'llama3.2:3b'];
   if (workspace) hostArgs.push('--workspace', workspace, '--allow-code');
   hostProcess = spawn(python, hostArgs, {
     cwd: companion,
@@ -36,25 +37,30 @@ function startHost(workspace = '') {
   });
   const capture = chunk => {
     hostOutput = (hostOutput + chunk.toString()).slice(-12000);
-    const match = hostOutput.match(/Pairing key:\s*([^\s\r\n]+)/);
-    if (match && !hostKey) {
+    const origin = hostOutput.match(/^Omi host: (http:\/\/127\.0\.0\.1:(\d{1,5}))\r?\n/m);
+    const match = hostOutput.match(/^Pairing key: ([A-Za-z0-9_-]{32})\r?\n/m);
+    if (origin && +origin[2] > 0 && +origin[2] <= 65535 && match && !hostKey) {
+      hostOrigin = origin[1];
       hostKey = match[1];
+      hostOutput = '';
+      hostProcess.stdout.off('data', capture);
+      hostProcess.stdout.resume();
       openWindow();
     }
   };
   hostProcess.stdout.on('data', capture);
-  hostProcess.stderr.on('data', chunk => { hostOutput = (hostOutput + chunk.toString()).slice(-12000); });
+  hostProcess.stderr.resume();
   hostProcess.once('error', error => {
     dialog.showErrorBox('Could not start Omi', `Install Python 3 and the companion requirements, then restart Omi.\n\n${error.message}`);
     app.quit();
   });
   hostProcess.once('exit', code => {
-    if (!app.isQuitting && code !== 0) dialog.showErrorBox('Omi host stopped', hostOutput.slice(-1800) || `Host exited with code ${code}.`);
+    if (!app.isQuitting && code !== 0) dialog.showErrorBox('Omi host stopped', `Host exited with code ${code}.`);
     if (!app.isQuitting) app.quit();
   });
   const timeout = setTimeout(() => {
     if (!hostKey && !app.isQuitting) {
-      dialog.showErrorBox('Omi could not start', `The local host did not become ready. Check Python 3 and Ollama.\n\n${hostOutput.slice(-1800)}`);
+      dialog.showErrorBox('Omi could not start', `The local host did not become ready. Check Python 3 and Ollama.`);
       app.quit();
     }
   }, 15000);
@@ -77,7 +83,13 @@ function openWindow() {
       sandbox: true,
     },
   });
-  mainWindow.loadURL(`http://127.0.0.1:8765/?pairKey=${encodeURIComponent(hostKey)}`);
+  mainWindow.webContents.setWindowOpenHandler(() => ({action:'deny'}));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (new URL(url).origin !== hostOrigin) event.preventDefault();
+  });
+  mainWindow.loadURL(`${hostOrigin}/#pairKey=${encodeURIComponent(hostKey)}`).catch(() => {
+    if (!app.isQuitting) dialog.showErrorBox('Connection failed', 'Restart Omi to reconnect to its local host.');
+  });
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 

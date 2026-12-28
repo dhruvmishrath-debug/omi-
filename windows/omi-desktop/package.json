@@ -17,8 +17,9 @@
     "productName": "Omi",
     "directories": { "output": "dist" },
     "files": ["main.cjs", "preload.cjs", "package.json"],
-    "extraResources": [{ "from": "../../companion", "to": "companion", "filter": ["host.py", "desktop.html", "workspace_chat.py", "requirements.txt"] }],
-    "win": { "target": ["nsis"], "artifactName": "Omi-Setup-${version}.${ext}" },
+    "extraResources": [{ "from": "../../companion", "to": "companion", "filter": ["host.py", "desktop.html", "workspace_chat.py", "requirements.txt"] },
+      {"from":"../../agent/myagent.py","to":"agent/myagent.py"}],
+    "win": { "icon":"../../macos/Omi-macOS/Assets.xcassets/AppIcon.appiconset/omi-1024.png", "target": ["nsis"], "artifactName": "Omi-Setup-${version}.${ext}" },
     "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true }
   }
 }

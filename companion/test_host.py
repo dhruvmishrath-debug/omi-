@@ -99,6 +99,33 @@ class HostTest(unittest.TestCase):
                 self.assertEqual(runner.call_args.args[0][2:], [agent_mode, str(self.host.workspace), "test-model"])
                 self.assertEqual(json.loads(runner.return_value.communicate.call_args.args[0])["prompt"], "Work on the project")
 
+    def test_typing_is_bound_to_current_chat_and_cleared(self):
+        import time
+        with self.assertRaises(PermissionError):
+            self.host.mac_draft()
+        root = Path(self.directory.name)
+        self.host.activity_file = root / "activity.json"
+        active = dict(screen="chat", channel="first", title=None, draft="hello", query="", revision=1)
+        self.host.phone_activity(active)
+        reply = root / "mac-draft.json"
+        reply.write_text(json.dumps(dict(channel="first", text="reply", created=time.time())))
+        self.assertEqual(self.host.mac_draft()["text"], "reply")
+        self.host.phone_activity({**active, "channel": "second", "revision": 2})
+        self.assertEqual(self.host.mac_draft(), {})
+        self.host.phone_activity({**active, "screen": "disconnected", "revision": 3})
+        self.assertFalse(reply.exists())
+        self.assertEqual(self.host.mac_draft(), {})
+
+    def test_disconnect_revokes_screen_and_history(self):
+        api = API.__new__(API)
+        api.server = Mock(host=self.host, pairing=True)
+        self.host.screen = True
+        self.assertTrue(api.action("/api/disconnect", {})["ok"])
+        self.assertFalse(self.host.screen)
+        for path in ["/api/status", "/api/history", "/api/screen", "/api/mac-draft"]:
+            with self.assertRaises(PermissionError):
+                api.action(path, None)
+
     def test_phone_activity_keeps_latest_draft_and_clears_on_disconnect(self):
         activity = Path(self.directory.name) / "activity.json"
         self.host.activity_file = activity

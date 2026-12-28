@@ -50,6 +50,8 @@ class OmiShortcuts: RCTEventEmitter {
       guard event.modifierFlags.contains(.command), let key = event.charactersIgnoringModifiers?.lowercased() else { return event }
       let action: String?
       switch key {
+      case ".": action = "stopTask"
+      case "b": action = "toggleSidebar"
       case "n": action = "newTask"
       case "k": action = "search"
       case ",": action = "settings"
@@ -122,7 +124,7 @@ class OmiShortcuts: RCTEventEmitter {
         MainActor.assumeIsolated { self?.beginFunctionKeyRecording() }
       }
       fnStart = start
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: start)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: start)
       return true
     }
     if event.type == .keyUp, customShortcutKeyDown {
@@ -163,7 +165,7 @@ class OmiShortcuts: RCTEventEmitter {
     }
     // Physical Fn/Globe. Other keys can carry the function flag too.
     guard event.keyCode == 63, !fnHeld else { return }
-    guard NSApp.windows.contains(where: { $0.title == "Omi mini" && $0.isVisible }) else { return }
+    guard NSApp.windows.contains(where: { ($0.title == "Omi mini" || $0.title == "Omi") && $0.isVisible && !$0.isMiniaturized }) else { return }
 
     fnHeld = true
     fnRequiresPhysicalKey = true
@@ -179,7 +181,7 @@ class OmiShortcuts: RCTEventEmitter {
     guard fnHeld else { return }
     if fnRequiresPhysicalKey {
       guard CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn),
-            NSApp.windows.contains(where: { $0.title == "Omi mini" && $0.isVisible }) else {
+            NSApp.windows.contains(where: { ($0.title == "Omi mini" || $0.title == "Omi") && $0.isVisible && !$0.isMiniaturized }) else {
         endFunctionKeyHold()
         return
       }
@@ -189,7 +191,7 @@ class OmiShortcuts: RCTEventEmitter {
     }
     fnTarget = mainWindowIsOpen ? "main" : "mini"
     fnRecording = true
-    OmiMiniStore.shared.send("fnDown", fields: ["target": fnTarget, "text": OmiMiniStore.shared.voiceDraft])
+    OmiMiniStore.shared.send("fnDown", fields: ["target": fnTarget])
     if fnRequiresPhysicalKey {
       // Recover if macOS drops the Fn release event during a focus or space change.
       let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in

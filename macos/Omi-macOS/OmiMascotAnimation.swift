@@ -62,7 +62,7 @@ struct OmiMascotAnimation: View {
 
   private func character(_ sprite: NSImage, scale: CGFloat, time: Double) -> some View {
     let walking = pose == .moving && !reduceMotion
-    let stride = walking ? time * 2 * .pi / 0.37 : 0
+    let stride = walking ? time * 2 * .pi / 0.72 : 0
     let step = sin(stride)
     let flicker = reduceMotion ? 0.0 : (sin(time * 12) * 1.6 + sin(time * 7) * 1.2).rounded()
     let flameLean = walking ? -dragDirection * 4 : CGFloat(flicker)
@@ -125,7 +125,7 @@ struct OmiMascotAnimation: View {
     case .resting:
       return (CGPoint(x: 0, y: 5 + breath), 0, CGSize(width: 1.02, height: 0.97))
     case .moving:
-      let step = abs(sin(time * 2 * .pi / 0.37))
+      let step = abs(sin(time * 2 * .pi / 0.72))
       return (CGPoint(x: dragDirection * 4, y: -step * 8), Double(dragDirection * 9) + sin(time * 17) * 2, CGSize(width: 0.95, height: 1.02))
     case .landing:
       let settle = max(0, 1 - time / 0.3)

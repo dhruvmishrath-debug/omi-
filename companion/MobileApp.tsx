@@ -2,11 +2,12 @@ import {GoogleSync, type RemoteRequest} from './GoogleSync';
 import {supportsGoogle, GoogleAccount, useGoogleAccount} from './GoogleAccount';
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable,
+  AppState, ActivityIndicator, Alert, FlatList, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable,
   ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import type { ChatTurn, LocalHistory } from '../models';
-import { COLORS } from './omiTheme';
+import {palettes,type Palette} from './themes';
+const Appearance=React.createContext(palettes.dark);
 
 type ChatMode = 'Ask' | 'Plan' | 'Code';
 type Connection = {
@@ -20,6 +21,7 @@ type WirelessConnection = {
   request: (path: string, body: object | undefined, signal: AbortSignal) => Promise<unknown>;
 };
 type MobileProps = {
+  visible?:boolean;palette?:Palette;
   copyText?: (text: string) => Promise<boolean>;
   insets?: { top: number; right: number; bottom: number; left: number };
   wirelessConnect?: (code: string) => Promise<WirelessConnection>;
@@ -76,17 +78,26 @@ function hostAddress(value: string) {
 
 export default function MobileApp(props: MobileProps) {
   const shared = useContext(GoogleAccount);
-  return shared ? <MobileContent {...props} account={shared} /> : <StandaloneMobile {...props} />;
+  return <Appearance.Provider value={props.palette??palettes.dark}>{shared ? <MobileContent {...props} account={shared} /> : <StandaloneMobile {...props} />}</Appearance.Provider>;
 }
 function StandaloneMobile(props: MobileProps) {
   const account = useGoogleAccount();
   return <MobileContent {...props} account={account} />;
 }
-function MobileContent({copyText, insets, wirelessConnect, PairingScanner, account}: MobileProps & {account: ReturnType<typeof useGoogleAccount>}) {
+function MobileContent({visible=true,copyText, insets, wirelessConnect, PairingScanner, account}: MobileProps & {account: ReturnType<typeof useGoogleAccount>}) {
+  const COLORS=useContext(Appearance);
+  const styles=useStyles();
+  useEffect(()=>{if(!visible){setChannel('');setMacDraft('');setFrame('');setTyping('');}},[visible]);
   const [address, setAddress] = useState('');
   const [key, setKey] = useState('');
   const [code, setCode] = useState('');
   const [manualPair, setManualPair] = useState(false);
+  const [offline,setOffline]=useState(false);
+  const [reconnect,setReconnect]=useState(0);
+  const [pairing,setPairing]=useState(false);
+  const [channel,setChannel]=useState('');
+  const [macDraft,setMacDraft]=useState('');
+  const [foreground,setForeground]=useState(AppState.currentState!=='background');
   const [scanning, setScanning] = useState(false);
   const pendingWireless = useRef<{ code: string; transport: WirelessConnection } | null>(null);
   const [connection, setConnection] = useState<Connection | null>(null);
@@ -124,6 +135,7 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
   const activityRevision = useRef(Date.now());
   const messages = useRef<FlatList<ChatTurn>>(null);
   useEffect(() => {
+    if(pairing || (currentConnection.current&&!currentConnection.current.google))return;
     if (!account.profile?.id) {
       if (currentConnection.current?.google) {
         currentConnection.current = null;
@@ -173,17 +185,42 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
     };
     void connect();
     return () => { active = false; clearTimeout(timer); };
-  }, [account.profile?.id]);
-  useEffect(() => {
-    if (!connection?.activitySync) return;
-    const timer = setTimeout(() => {
-      void request(connection, '/api/phone-activity', {
-        screen, title, revision: ++activityRevision.current,
-        draft: screen === 'chat' ? draft : '', query: screen === 'chats' ? query.slice(0, 500) : '',
-      }).catch(() => {});
-    }, 220);
-    return () => clearTimeout(timer);
-  }, [connection, screen, title, draft, query]);
+  }, [account.profile?.id,pairing,reconnect]);
+  useEffect(()=>{
+    const sub=AppState.addEventListener('change',state=>{
+      setForeground(state==='active');
+      if(state!=='active'){setChannel('');setMacDraft('');setFrame('');setTyping('');}
+    });
+    return ()=>sub.remove();
+  },[]);
+  useEffect(()=>{
+    if(!connection?.activitySync||!connection.wireless||connection.google)return;
+    const close=()=>{void request(connection,'/api/phone-activity',{
+      screen:'disconnected',title:null,draft:'',query:'',revision:++activityRevision.current,
+    }).catch(()=>{});};
+    if(!visible||!channel||!foreground||screen!=='chat'){close();return;}
+    let active=true;
+    let timer:ReturnType<typeof setTimeout>;
+    const refresh=async()=>{
+      try{
+        const value=await request<{channel?:string;text?:string}>(connection,'/api/mac-draft');
+        if(active)setMacDraft(value.channel===channel?value.text??'':'');
+      }catch{if(active){setMacDraft('');setChannel('');setError('Shared typing disconnected.');}}
+      if(active)timer=setTimeout(refresh,500);
+    };
+    void refresh();
+    return ()=>{active=false;clearTimeout(timer);close();};
+  },[connection,channel,foreground,screen,visible]);
+  useEffect(()=>{
+    if(!visible||!channel||!connection?.activitySync||!foreground||screen!=='chat')return;
+    const publish=()=>{
+      void request(connection,'/api/phone-activity',{screen,title,channel,revision:++activityRevision.current,draft:draft.slice(0,5000),query:''})
+        .catch(()=>{if(currentConnection.current===connection)setChannel('');});
+    };
+    const timer=setTimeout(publish,150);
+    const heartbeat=setInterval(publish,5000);
+    return ()=>{clearTimeout(timer);clearInterval(heartbeat);};
+  },[connection,channel,screen,title,draft,foreground,visible]);
   const copy = async (text: string, id: string) => {
     try {
       if (!await copyText?.(text)) throw new Error();
@@ -199,7 +236,7 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
   }, []);
 
   const pair = async (wirelessCode?: string) => {
-    if (busy) return;
+    if (busy||!visible) return;
     setBusy(true);
     setError('');
     try {
@@ -221,7 +258,8 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
       const next = { ...status, ...nextTransport };
       currentConnection.current = next;
       setHistory(initial);
-      setConnection(next);
+      setConnection(next);setOffline(false);
+      setPairing(false);setTitle(null);setChannel('');setMacDraft('');
       setKey('');
       setCode('');
       pendingWireless.current = null;
@@ -234,7 +272,7 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
   };
 
   useEffect(() => {
-    if (!connection || busy) return;
+    if (!visible|| !connection || busy || !foreground||offline||pairing) return;
     let active = true;
     let timeout: ReturnType<typeof setTimeout>;
     const refresh = async () => {
@@ -250,17 +288,22 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
           if (active) setHistory(next);
         }
       } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : 'Connection interrupted.');
+        if (active) {
+          setOffline(true);setFrame('');setChannel('');setMacDraft('');
+          setError(e instanceof Error ? e.message : 'Connection interrupted.');
+        }
       } finally {
         if (active) timeout = setTimeout(refresh, screen === 'remote' ? 300 : 3000);
       }
     };
     void refresh();
     return () => { active = false; clearTimeout(timeout); };
-  }, [busy, connection, screen]);
+  }, [busy, connection, screen,foreground,offline,pairing,visible]);
 
   const send = async (current: Connection, prompt: string) => {
+    if(offline){setError('Reconnect before sending.');return;}
     if (currentConnection.current !== current || sending.current) return;
+    setChannel('');setMacDraft('');
     sending.current = true;
     const controller = new AbortController();
     const requestID = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
@@ -311,7 +354,7 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
   };
 
   const control = async (action: string, fields: object = {}) => {
-    if (!connection?.screen || actionPending.current) return;
+    if (!visible|| !frame || offline || !foreground || screen!=='remote'|| !connection?.screen || actionPending.current) return;
     actionPending.current = true;
     setRemoteBusy(true);
     setError('');
@@ -326,9 +369,15 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
     }
   };
 
-  const show = (next: typeof screen) => { setError(''); setChoosingMode(false); setScreen(next); };
+  const show = (next: typeof screen) => {
+    if(next!=='remote'){setFrame('');setFrameSize(null);setTyping('');}
+    setChannel('');setMacDraft(''); setError(''); setChoosingMode(false); setScreen(next); };
   const disconnect = () => {
-    if (connection?.activitySync) {
+    setOffline(false);setPairing(false);setChannel('');setMacDraft('');
+    if(account.profile && !connection?.google)setReconnect(old=>old+1);
+    if(connection?.wireless&&!connection.google){
+      void request(connection,'/api/disconnect',{}).catch(()=>setError('Stop the session in Mac Settings → Devices to confirm it ended.'));
+    }else if (connection?.activitySync) {
       void request(connection, '/api/phone-activity', {
         screen: 'disconnected', title: null, draft: '', query: '', revision: ++activityRevision.current,
       }).catch(() => {});
@@ -339,7 +388,6 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
     setTitle(null);
     setFrame('');
     setFrameSize(null);
-    setDraft('');
     setTyping('');
     setQuery('');
     setMode('Ask');
@@ -363,7 +411,7 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
       paddingTop: insets.top, paddingBottom: keyboardOpen ? 0 : insets.bottom,
       paddingLeft: insets.left, paddingRight: insets.right,
     }]}>
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle={COLORS.onAccent==='#FFFFFF'?'dark-content':'light-content'} />
       <KeyboardAvoidingView
         style={styles.main}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -376,7 +424,7 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
               <Text style={styles.accountName} numberOfLines={1}>{account.profile.name}</Text>
               <View style={{flexDirection:'row',alignItems:'center',gap:6}}>
                 <View style={[styles.statusDot, connection && styles.online]} />
-                <Text style={styles.connectionText} numberOfLines={1}>{connection ? 'Mac connected' : 'Waiting for Mac'}</Text>
+                <Text style={styles.connectionText} numberOfLines={1}>{offline?'Offline':connection?.google?'Chat sync · Screen off':connection?'Paired with Mac':'Waiting for Mac'}</Text>
               </View>
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Sign out" onPress={account.toggle} disabled={account.busy} style={styles.accountAction}>
@@ -389,27 +437,34 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
             {Platform.OS === 'android' && supportsGoogle ? <Button label={account.label} onPress={account.toggle} disabled={account.busy} /> :
               <View style={[styles.connection, connection ? styles.connectionOnline : styles.connectionOffline]}>
                 <View style={[styles.statusDot, connection && styles.online]} />
-                <Text numberOfLines={1} style={styles.connectionText}>{connection ? connection.platform + ' connected' : 'Connect'}</Text>
+                <Text numberOfLines={1} style={styles.connectionText}>{offline?'Offline':connection ? connection.platform + ' connected' : 'Connect'}</Text>
               </View>}
           </View>
         )}
+        {offline&&connection&&<View style={styles.row}>
+          <Text accessibilityRole="alert" style={[styles.subtitle,styles.fill]}>Disconnected · Draft kept</Text>
+          <Button label="Retry connection" onPress={()=>{setScreen('chat');setOffline(false);setError('');}}/>
+          <Button label="End session" onPress={disconnect}/>
+        </View>}
         {!!account.error && <Text style={[styles.error,styles.notice]}>{account.error}</Text>}
         {!!error && <View style={[styles.row, styles.notice]}>
           <Text accessibilityRole="alert" style={[styles.error, styles.grow]}>{error}</Text>
           <Button label="Dismiss" onPress={() => setError('')} />
         </View>}
-        {!connection ? (
+        {!connection || pairing ? (
           <ScrollView contentContainerStyle={styles.setup} keyboardShouldPersistTaps="handled">
             <Image source={mascot} style={styles.hero} />
-            <Text style={styles.welcomeTitle}>{account.profile ? "Connecting to Omi" : "Pair this phone"}</Text>
-            {!account.profile && wirelessConnect && <View style={styles.pair}>
-              <Text style={styles.subtitle}>On your Mac, open Omi → Settings → General → Pair a phone and show a fresh QR. Keep Omi open while pairing. Both devices must be on the same Wi-Fi; this QR connection does not work over mobile data or across the internet yet.</Text>
+            <Text style={styles.welcomeTitle}>{account.profile&&!pairing ? "Connecting to Omi" : "Pair this phone"}</Text>
+            {pairing&&<Button label="Back to sync" onPress={()=>{setPairing(false);setCode('');}}/>}
+            {account.profile&&!connection&&!wirelessConnect&&<Button label="Reconnect" onPress={()=>setReconnect(old=>old+1)}/>}
+            {wirelessConnect && <View style={styles.pair}>
+              <Text style={styles.subtitle}>On your Mac, open Omi → Settings → Devices → Pair a phone and show a fresh QR. Keep Omi open while pairing. Both devices must be on the same Wi-Fi; this QR connection does not work over mobile data or across the internet yet.</Text>
               {PairingScanner && <Button label="Scan pairing QR" primary disabled={busy} onPress={() => setScanning(true)} />}
               <TextInput style={styles.field} value={code} onChangeText={setCode} maxLength={120} secureTextEntry
                 autoCapitalize="none" autoCorrect={false} accessibilityLabel="Wireless pairing code"
                 placeholder="Or paste the pairing code" placeholderTextColor={COLORS.secondary} />
               {!!code.trim() && <Button label={busy ? 'Connecting…' : 'Connect wirelessly'} disabled={busy} onPress={() => { void pair(code); }} />}
-              <Button label={manualPair ? 'Hide address and key' : 'Use address and key'} disabled={busy} onPress={() => setManualPair(value => !value)} />
+              {!account.profile&&<Button label={manualPair ? 'Hide address and key' : 'Use address and key'} disabled={busy} onPress={() => setManualPair(value => !value)} />}
             </View>}
             {scanning && PairingScanner && <PairingScanner onClose={() => setScanning(false)} onCode={value => {
               setScanning(false);
@@ -428,6 +483,10 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
           </ScrollView>
         ) : (
           <>
+            {connection.wireless&&!connection.google&&<View style={[styles.row,{paddingHorizontal:14}]}>
+              <Text style={[styles.subtitle,styles.fill]}>{offline?'Offline':connection.screen?'Paired · Screen control allowed':'Paired · Screen off'}</Text>
+              <Button label="End pairing" disabled={busy} onPress={disconnect}/>
+            </View>}
             <View style={styles.tabs}>
               <Tab label="Chat" selected={screen === 'chat'} disabled={busy} onPress={() => show('chat')} />
               <Tab label="History" selected={screen === 'chats'} disabled={busy} onPress={() => show('chats')} />
@@ -460,8 +519,19 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
                   <Text style={styles.chatChevron}>›</Text>
                 </Pressable>;
                 }} />
-              <Button label="Disconnect" onPress={disconnect} />
+              {connection.google&&wirelessConnect&&<Button label="Pair for screen and typing" disabled={busy||!!draft} onPress={()=>setPairing(true)}/>}
+              {(!connection.wireless||connection.google)&&<Button label="Disconnect" onPress={disconnect} />}
             </View>}
+            {screen==='chat'&&connection.activitySync&&!!connection.wireless&&!connection.google&&<>
+              <Button label={channel?'Stop sharing draft':'Share this draft with Mac'} onPress={()=>{
+                setMacDraft('');setChannel(channel?'':String(++activityRevision.current));
+              }}/>
+              {!!channel&&<Text style={styles.subtitle}>Live draft shared with Mac · Avoid sensitive text</Text>}
+              {!!channel&&!!macDraft&&<View style={styles.row}>
+                <Text selectable style={[styles.subtitle,styles.fill]}>{macDraft}</Text>
+                <Button label="Insert" onPress={()=>setDraft(old=>old+macDraft)}/>
+              </View>}
+            </>}
             {screen === 'chat' && <>
               <View style={[styles.headingRow, styles.chatTop]}>
                 <Text style={[styles.chatTitle, styles.fill]} numberOfLines={1}>{title ?? 'New chat'}</Text>
@@ -534,6 +604,7 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
             </>}
             {screen === 'remote' && <ScrollView contentContainerStyle={styles.remote} keyboardShouldPersistTaps="handled">
               <Text style={styles.heading}>Computer screen</Text>
+              <Text style={styles.subtitle}>Type sends printable English characters to the focused Mac field. Avoid passwords and private codes.</Text>
               <Text style={styles.subtitle}>Choose a cursor action, then touch the screen preview.</Text>
               <View style={styles.row}>
                 {([['click', 'Click'], ['move', 'Move'], ['doubleClick', 'Double-click'], ['rightClick', 'Right-click'], ['drag', 'Drag']] as const).map(([kind, label]) =>
@@ -572,7 +643,7 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
               <View style={styles.row}>
                 <TextInput style={[styles.field, styles.grow]} value={typing} maxLength={300} onChangeText={setTyping}
                   accessibilityLabel="Type on computer" placeholder="Type on computer" placeholderTextColor={COLORS.secondary} />
-                <Button label="Type" disabled={remoteBusy || !typing} onPress={() => { void control('type', { text: typing }); }} />
+                <Button label="Type" disabled={!frame||remoteBusy || !typing} onPress={() => { void control('type', { text: typing }); }} />
               </View>
             </ScrollView>}
           </>
@@ -583,10 +654,12 @@ function MobileContent({copyText, insets, wirelessConnect, PairingScanner, accou
 }
 
 function Avatar() {
+  const styles=useStyles();
   return <View style={styles.avatar}><Image source={mascot} style={styles.avatarImage} /></View>;
 }
 
 function CopyAction({ label, copied, onPress }: { label: string; copied: boolean; onPress: () => void }) {
+  const styles=useStyles();
   return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
     style={({ pressed }) => [styles.copy, pressed && styles.pressed]}>
     <Text style={styles.subtitle} accessibilityLiveRegion="polite">{copied ? 'Copied ✓' : label}</Text>
@@ -596,6 +669,7 @@ function CopyAction({ label, copied, onPress }: { label: string; copied: boolean
 function MessageBody({ text, copyCode, copied, id }: {
   text: string; copyCode?: (text: string, index: number) => void; copied: string | null; id: string;
 }) {
+  const styles=useStyles();
   const blocks = text.split(/^[ \t]{0,3}```[^\r\n]*\r?\n([\s\S]*?)(?:^[ \t]{0,3}```[ \t]*(?:\r?\n|$)|(?![\s\S]))/m);
   return <View style={styles.blocks}>{blocks.map((block, index) => {
     if (index % 2 === 0) {
@@ -623,6 +697,7 @@ function MessageBody({ text, copyCode, copied, id }: {
 function Tab({ label, selected, disabled, onPress }: {
   label: string; selected: boolean; disabled?: boolean; onPress: () => void;
 }) {
+  const styles=useStyles();
   return <Pressable accessibilityRole="tab" accessibilityState={{ selected, disabled }} disabled={disabled}
     onPress={onPress} style={[styles.tab, selected && styles.tabSelected]}>
     <Text style={selected ? styles.tabActive : styles.subtitle}>{label}</Text>
@@ -633,6 +708,7 @@ function Button({ label, accessibilityLabel, symbol, onPress, selected = false, 
   label: string; accessibilityLabel?: string; symbol?: string; onPress: () => void;
   selected?: boolean; primary?: boolean; disabled?: boolean;
 }) {
+  const styles=useStyles();
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label}
     accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
     style={({ pressed }) => [styles.button, primary && styles.primary, selected && styles.selected,
@@ -641,27 +717,31 @@ function Button({ label, accessibilityLabel, symbol, onPress, selected = false, 
   </Pressable>;
 }
 
-const styles = StyleSheet.create({
+function useStyles(){
+  const palette=useContext(Appearance);
+  return React.useMemo(()=>makeStyles(palette),[palette]);
+}
+const makeStyles=(COLORS:Palette)=>StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.app, paddingTop: Platform.OS === 'ios' ? 60 : StatusBar.currentHeight ?? 28 },
   main: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center' },
   header: {
     minHeight: 58, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     paddingHorizontal: 16, paddingVertical: 8, gap: 10, borderBottomWidth: 1, borderBottomColor: COLORS.line,
   },
-  accountCard:{marginHorizontal:14,marginTop:8,marginBottom:10,borderRadius:18,borderWidth:1,borderColor:'#35353A',backgroundColor:'#242429',padding:11,flexDirection:'row',alignItems:'center',gap:10},
+  accountCard:{marginHorizontal:14,marginTop:8,marginBottom:10,borderRadius:18,borderWidth:1,borderColor:'#35353A',backgroundColor:COLORS.panel,padding:11,flexDirection:'row',alignItems:'center',gap:10},
   accountPhoto:{width:39,height:39,borderRadius:20,borderWidth:1,borderColor:'#645044'},
   accountName:{color:COLORS.text,fontSize:15,fontWeight:'700'},
-  accountAction:{minHeight:40,paddingHorizontal:10,justifyContent:'center',borderRadius:11,backgroundColor:'#303035'},
+  accountAction:{minHeight:40,paddingHorizontal:10,justifyContent:'center',borderRadius:11,backgroundColor:COLORS.hover},
   brand: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   avatar: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#39312A', overflow: 'hidden' },
   avatarImage: { width: '100%', height: '100%', resizeMode: 'contain' },
   title: { color: COLORS.text, fontSize: 23, fontWeight: '700', letterSpacing: -0.8 },
   connection: { maxWidth: '58%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 20, borderWidth: 1 },
-  connectionOnline: { backgroundColor: '#202B23', borderColor: '#34483A' },
+  connectionOnline: { backgroundColor: COLORS.panel, borderColor: '#34483A' },
   connectionOffline: { backgroundColor: COLORS.panel, borderColor: COLORS.line },
   connectionText: { color: COLORS.secondary, fontSize: 12, flexShrink: 1 },
   statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.muted },
-  online: { backgroundColor: COLORS.green },
+  online: { backgroundColor: COLORS.mint },
   setup: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 22, paddingBottom: 58 },
   hero: { width: 78, height: 88, resizeMode: 'contain', marginBottom: 12 },
   welcomeTitle: { color: COLORS.text, fontSize: 26, fontWeight: '700', letterSpacing: -0.4, textAlign: 'center' },
@@ -675,23 +755,23 @@ const styles = StyleSheet.create({
   notice: { marginHorizontal: 16 },
   error: { color: '#FFC29D', backgroundColor: '#382C26', padding: 9, borderRadius: 8 },
   content: { flex: 1, padding: 16, gap: 10 },
-  tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 14, padding: 4, backgroundColor:'#212126', borderRadius:16, borderWidth:1, borderColor:'#33343b' },
+  tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 14, padding: 4, backgroundColor:COLORS.panel, borderRadius:16, borderWidth:1, borderColor:'#33343b' },
   tab: {flex:1,minHeight:36,justifyContent:'center',alignItems:'center',paddingHorizontal:8,borderRadius:11},
-  tabSelected: {backgroundColor:'#47332A'},
+  tabSelected: {backgroundColor:COLORS.warm},
   tabActive: { color: COLORS.text, fontWeight: '600', fontSize: 13 },
   headingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46 },
   chatTop: { paddingHorizontal: 16, paddingTop: 4 },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginVertical: 6 },
   button: {
-    minHeight: 44, borderWidth: 1, borderColor: '#3B3B3B', borderRadius: 8, backgroundColor: COLORS.raised,
+    minHeight: 44, borderWidth: 1, borderColor: '#3B3B3B', borderRadius: 8, backgroundColor: COLORS.elevated,
     paddingVertical: 8, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center',
   },
   buttonText: { color: COLORS.text, fontSize: 14, fontWeight: '600' },
   primary: { backgroundColor: '#E9E9E9', borderColor: '#E9E9E9', marginTop: 2 },
-  primaryText: { color: '#191919' },
+  primaryText: { color: COLORS.onAccent },
   iconButton: { width: 46, paddingHorizontal: 0 },
   symbol: { fontSize: 23, lineHeight: 25 },
-  selected: { backgroundColor: '#403228', borderColor: '#836243' },
+  selected: { backgroundColor: COLORS.warm, borderColor: '#836243' },
   pressed: { opacity: 0.6 },
   field: { color: COLORS.text, backgroundColor: COLORS.sidebar, borderWidth: 1, borderColor: '#3B3B3B', borderRadius: 8, padding: 11, minHeight: 46, fontSize: 15 },
   fill: { flex: 1 },
@@ -710,8 +790,8 @@ const styles = StyleSheet.create({
   welcome: { alignItems: 'center', paddingHorizontal: 18, paddingVertical: 18, gap: 5 },
   messageRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, maxWidth: '96%' },
   ownMessage: { alignSelf: 'flex-end' },
-  bubble: { flexShrink: 1, backgroundColor: '#252525', borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, padding: 11, gap: 6 },
-  userBubble: { backgroundColor: '#34302B', borderColor: '#514437' },
+  bubble: { flexShrink: 1, backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, padding: 11, gap: 6 },
+  userBubble: { backgroundColor: COLORS.warm, borderColor: '#514437' },
   messageHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'space-between' },
   assistant: { color: '#D8B28E', fontSize: 13, fontWeight: '700' },
   copy: { paddingHorizontal: 6, minHeight: 36, justifyContent: 'center', alignSelf: 'flex-end' },
@@ -721,7 +801,7 @@ const styles = StyleSheet.create({
   code: { backgroundColor: COLORS.sidebar, borderRadius: 7, padding: 8, borderWidth: 1, borderColor: COLORS.line },
   codeText: { color: '#F1C69D', fontSize: 13, lineHeight: 20, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   working: { marginHorizontal: 16 },
-  composer: { flexShrink: 0, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.15)', borderRadius: 18, backgroundColor: 'rgba(37, 37, 37, 0.97)', padding: 12, marginHorizontal: 12, marginBottom: 8, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
+  composer: { flexShrink: 0, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.15)', borderRadius: 18, backgroundColor: COLORS.panel, padding: 12, marginHorizontal: 12, marginBottom: 8, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
   composerInput: { minHeight: 50, maxHeight: 132, color: COLORS.text, fontSize: 16, lineHeight: 22, paddingVertical: 8, textAlignVertical: 'top' },
   composerBar: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   model: { color: COLORS.secondary, fontSize: 13 },

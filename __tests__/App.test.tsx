@@ -10,6 +10,8 @@ jest.mock('../models', () => ({
   interpretLocalCommand: jest.fn(),
   loadProviders: jest.fn(),
   loadAutomations: jest.fn(async () => []),
+  saveProviders: jest.fn(async () => {}),
+  removeProviderSecret: jest.fn(async () => {}),
   saveAutomations: jest.fn(async () => {}),
   getDefaultProvider: jest.fn(async () => 'test'),
   setDefaultProvider: jest.fn(async () => {}),
@@ -991,4 +993,321 @@ test('sends unmatched compound requests to the approved chat provider', async ()
     await act(async () => app.unmount());
     NativeModules.OmiSecureStore = previous;
   }
+});
+
+function fakePreferences(initial:Record<string,string>={}){
+  const values={...initial};
+  return {values,getPreference:jest.fn(async (key:string)=>values[key]??null),
+    setPreference:jest.fn(async (key:string,value:string)=>{values[key]=value;return true;})};
+}
+async function layout(app:ReactTestRenderer.ReactTestRenderer,width:number,height:number){
+  await act(async()=>app.root.findAllByProps({testID:'desktop-root'})[0].props.onLayout({nativeEvent:{layout:{width,height}}}));
+}
+
+test('all companion choices persist, Tara restores Khushi, pin and size stay in Settings',async()=>{
+  const previous=NativeModules.OmiSecureStore;
+  const prefs=fakePreferences({miniMascot:'tara'});
+  NativeModules.OmiSecureStore={...prefs,setMiniSize:jest.fn(async()=>true)};
+  const {petLabels}=jest.requireActual('../companion/DesktopUI');
+  let app=await mount();
+  try{
+    expect(prefs.values.miniMascot).toBe('khushi');
+    await press(app,'Mini & Avatar');
+    expect(byLabel(app,'Khushi').props.accessibilityState.checked).toBe(true);
+    await press(app,'Walk around');
+    expect(prefs.values.miniWalk).toBe('false');
+    for(const [id,label] of Object.entries(petLabels)){
+      await press(app,label as string);
+      expect(byLabel(app,label as string).props.accessibilityState.checked).toBe(true);
+      expect(prefs.values.miniMascot).toBe(id);
+    }
+    for (const [label, size] of [['Small',190],['Medium',250],['Large',320]] as const) {
+      await press(app,label);
+      expect(NativeModules.OmiSecureStore.setMiniSize).toHaveBeenLastCalledWith(size);
+    }
+    await press(app,'Pin controls');
+    expect(prefs.values.pinMini).toBe('true');
+    await act(async()=>app.unmount());
+    app=await mount();
+    await press(app,'Mini & Avatar');
+    expect(byLabel(app,'Gojo').props.accessibilityState.checked).toBe(true);
+    expect(byLabel(app,'Pin controls').props.accessibilityState.checked).toBe(true);
+  }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=previous;}
+});
+
+test('startup, compact, minimize, restore and maximize preserve the same scene across themes',async()=>{
+  const previous=NativeModules.OmiSecureStore;
+  const prefs=fakePreferences();
+  NativeModules.OmiSecureStore=prefs;
+  let app=await mount();
+  const scene=()=>app.root.findAllByProps({testID:'new-chat-scene'})[0].props.style;
+  try{
+    expect(scene().width).toBeGreaterThan(140);
+    await layout(app,1280,720);
+    const initial=scene();
+    for(const name of ['Light','Dark','Night','System','Olive green','White','Black','Pink']){
+      await press(app,'Settings');
+      await press(app,'Appearance');
+      await press(app,name+' theme');
+      expect(prefs.values.themeMode).toBe(name.split(' ')[0].toLowerCase());
+      await layout(app,560,440);
+      expect(app.root.findAllByProps({testID:'settings-left'}).length).toBeGreaterThan(0);
+      await press(app,'Back to chat');
+      const compact=scene();
+      await layout(app,0,0);
+      await layout(app,160,210);
+      expect(scene()).toEqual(compact);
+      await layout(app,1600,960);
+      expect(scene().width).toBeGreaterThan(compact.width);
+      await layout(app,1280,720);
+      expect(scene()).toEqual(initial);
+      expect(JSON.stringify(app.toJSON())).toContain('What are we working on?');
+    }
+    await press(app,'Settings');await press(app,'Appearance');await press(app,'Mint accent');
+    expect(prefs.values.themeMode).toBe('pink/Mint');
+    await act(async()=>app.unmount());app=await mount();
+    await layout(app,1280,720);await press(app,'Settings');await press(app,'Appearance');
+    expect(byLabel(app,'Pink theme').props.accessibilityState.checked).toBe(true);
+    expect(byLabel(app,'Mint accent').props.accessibilityState.checked).toBe(true);
+  }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=previous;}
+},20000);
+
+test.each(['main','mini'])('Fn release runs YouTube exactly once with %s focused and preserves typing',async target=>{
+  const {OmiShortcuts,OmiVoice,OmiSecureStore}=NativeModules;
+  const events={addListener:jest.fn(),removeListeners:jest.fn()};
+  const start=jest.fn(async()=>true);
+  const stop=jest.fn(async()=>true);
+  const openComputerTarget=jest.fn(async()=>true);
+  NativeModules.OmiVoice={...events,start,stop};
+  NativeModules.OmiShortcuts={...events,updateMiniState:jest.fn()};
+  NativeModules.OmiSecureStore={...fakePreferences({computerAccessMode:'ask-sensitive'}),openComputerTarget};
+  const app=await mount();
+  try{
+    await draft(app,'Keep my work');
+    await act(async()=>{DeviceEventEmitter.emit('OmiMiniCommand',{action:'fnDown',target});});
+    expect(start).toHaveBeenCalledTimes(1);
+    await act(async()=>{DeviceEventEmitter.emit('OmiVoiceTranscript',{text:'Open You',final:false});});
+    expect(openComputerTarget).not.toHaveBeenCalled();
+    await act(async()=>{DeviceEventEmitter.emit('OmiMiniCommand',{action:'fnUp',target});});
+    expect(stop).toHaveBeenCalledTimes(1);
+    const begin=Date.now();
+    await act(async()=>{
+      DeviceEventEmitter.emit('OmiVoiceTranscript',{text:'Open YouTube',final:true});
+      DeviceEventEmitter.emit('OmiVoiceTranscript',{text:'Open YouTube',final:true});
+    });
+    console.info('Final transcript through mocked Mac action and render (ms)',target,Date.now()-begin);
+    expect(openComputerTarget).toHaveBeenCalledTimes(1);
+    expect(openComputerTarget).toHaveBeenCalledWith('','https://www.youtube.com');
+    expect(askProvider).not.toHaveBeenCalled();
+    expect(app.root.findAllByProps({value:'Keep my work'}).length).toBeGreaterThan(0);
+  }finally{await act(async()=>app.unmount());Object.assign(NativeModules,{OmiShortcuts,OmiVoice,OmiSecureStore});}
+});
+
+test('Mini mic silence ends Hindi transcription, handles an empty retry and submits on manual stop',async()=>{
+  const {OmiShortcuts,OmiVoice,OmiSecureStore}=NativeModules;
+  const events={addListener:jest.fn(),removeListeners:jest.fn()};
+  const stop=jest.fn(async()=>true);
+  const openComputerTarget=jest.fn(async()=>true);
+  const updateMiniState=jest.fn();
+  NativeModules.OmiVoice={...events,start:async()=>true,stop};
+  NativeModules.OmiShortcuts={...events,updateMiniState};
+  NativeModules.OmiSecureStore={...fakePreferences({computerAccessMode:'ask-sensitive'}),openComputerTarget};
+  const app=await mount();
+  const cmd=(action:string)=>act(async()=>{DeviceEventEmitter.emit('OmiMiniCommand',{action,text:'private draft'});});
+  const say=(text:string,final:boolean)=>act(async()=>{DeviceEventEmitter.emit('OmiVoiceTranscript',{text,final});});
+  jest.useFakeTimers();
+  try{
+    await cmd('startDictation');await say('',true);
+    expect(updateMiniState.mock.lastCall?.[0].voice.error).toContain('No speech');
+    expect(openComputerTarget).not.toHaveBeenCalled();
+    await cmd('startDictation');await say('यूट्यूब',false);
+    await act(async()=>{jest.advanceTimersByTime(1300);});
+    await say('यूट्यूब खोलो',false);
+    await act(async()=>{jest.advanceTimersByTime(1200);});
+    expect(stop).not.toHaveBeenCalled();
+    await act(async()=>{jest.advanceTimersByTime(401);});
+    expect(stop).toHaveBeenCalledTimes(1);
+    await say('यूट्यूब खोलो',true);
+    expect(openComputerTarget).toHaveBeenCalledWith('','https://www.youtube.com');
+    await cmd('startDictation');await cmd('stopDictation');await say('Open Xcode',true);
+    expect(openComputerTarget).toHaveBeenCalledWith('Xcode','');
+    expect(JSON.stringify(jest.mocked(saveLocalHistory).mock.lastCall)).not.toContain('private draft');
+    stop.mockClear();
+    await cmd('startDictation');
+    expect(updateMiniState.mock.lastCall?.[0].voice.text).toBe('');
+    await act(async()=>{jest.advanceTimersByTime(10001);});
+    expect(stop).toHaveBeenCalledTimes(1);
+    await say('',true);
+    expect(updateMiniState.mock.lastCall?.[0].voice.error).toContain('No speech');
+    expect(openComputerTarget).toHaveBeenCalledTimes(2);
+  }finally{jest.useRealTimers();await act(async()=>app.unmount());Object.assign(NativeModules,{OmiShortcuts,OmiVoice,OmiSecureStore});}
+});
+
+test('folder move, undo and project turn copy survive remount without overwriting chats',async()=>{
+  const previous=NativeModules.OmiSecureStore;
+  const saveProjectItem=jest.fn(async()=> 'file:///tmp/example.json');
+  NativeModules.OmiSecureStore={...fakePreferences({computerAccessMode:'ask-sensitive'}),saveProjectItem,openComputerTarget:jest.fn(async()=>true)};
+  let app=await mount();
+  try{
+    await layout(app,1200,720);
+    await press(app,'Settings');await press(app,'Environments');
+    await press(app,'Dated project copies');await clickAlert('Save copies');
+    await press(app,'Back to chat');await press(app,'New folder');await fill(app,'Folder name','Design');await press(app,'Create folder');
+    await press(app,'Move First chat to folder');await press(app,'Move to Design');
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].membership?.['First chat']).toBe('Design');
+    await press(app,'Undo move');
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].membership?.['First chat']).toBeUndefined();
+    await press(app,'Design');await draft(app,'Open YouTube');await press(app,'Send message');
+    const saved=jest.mocked(saveLocalHistory).mock.lastCall![0];
+    expect(saved.projects?.['Open YouTube']).toBe('/tmp/my-project');
+    expect(saved.membership?.['Open YouTube']).toBe('Design');
+    expect(saveProjectItem).toHaveBeenCalledWith('/tmp/my-project',expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),'chat',expect.stringContaining('Open YouTube'));
+    await act(async()=>app.unmount());jest.mocked(loadLocalHistory).mockResolvedValueOnce(JSON.parse(JSON.stringify(saved)));
+    app=await mount();await layout(app,1200,720);await press(app,'Design');
+    expect(byLabel(app,'Saved chats')).toBeDefined();
+    await press(app,'Search');await fill(app,'Search tasks','Hi');
+    expect(byLabel(app,'Computer chat First chat')).toBeDefined();
+  }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=previous;}
+});
+
+test('paused desktop work waits, asks before click, and cannot run after Stop',async()=>{
+  const previous=NativeModules.OmiSecureStore;
+  const runAppAction=jest.fn(async()=> 'clicked');
+  NativeModules.OmiSecureStore={...fakePreferences({computerAccessMode:'ask-sensitive'}),inspectComputerApp:jest.fn(),runAppAction};
+  let reply!:(value:string)=>void;
+  jest.mocked(askProvider).mockImplementationOnce(()=>new Promise(resolve=>{reply=resolve;}));
+  const app=await mount();
+  try{
+    await draft(app,'Inspect the current Safari page and check my results');await press(app,'Send message');
+    await press(app,'Pause');
+    await act(async()=>reply(JSON.stringify({type:'click',app:'Safari',label:'Submit'})));
+    expect(runAppAction).not.toHaveBeenCalled();
+    await press(app,'Resume');
+    expect(byLabel(app,'Allow permission')).toBeDefined();
+    await press(app,'Stop desktop task');
+    expect(runAppAction).not.toHaveBeenCalled();
+    expect(jest.mocked(saveLocalHistory).mock.lastCall?.[0].conversations['Inspect the current Safari page and ch…']?.at(-1)?.work?.steps.length).toBeGreaterThan(0);
+    expect(byLabel(app,'Review interrupted task')).toBeDefined();
+  }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=previous;}
+});
+
+test('Models validates endpoints, adds and edits custom IDs, filters and persists disabled state',async()=>{
+  const {saveProviders}=jest.requireMock('../models');
+  let app=await mount();
+  try{
+    await layout(app,1190,700);
+    await press(app,'Settings');await press(app,'Models');await press(app,'Add model provider');
+    expect(byLabel(app,'Ollama').props.accessibilityState.checked).toBe(true);
+    await fill(app,'Search model providers','cust');await press(app,'Custom');
+    await fill(app,'Model display name','Studio');
+    await fill(app,'Provider API endpoint','http://untrusted.example');
+    await fill(app,'Provider model ID','local-a');
+    await press(app,'Save model');
+    expect(saveProviders).not.toHaveBeenCalled();
+    expect(JSON.stringify(app.toJSON())).toContain('Use HTTPS');
+    await fill(app,'Provider API endpoint','http://localhost:9090/v1');
+    await press(app,'Save model');
+    expect(byLabel(app,'Select Studio, local-a').props.accessibilityState.selected).toBe(true);
+    await press(app,'Edit Studio');await fill(app,'Provider model ID','local-b');await press(app,'Save model');
+    expect(saveProviders.mock.lastCall[0].filter((item:ProviderConfig)=>item.label==='Studio')).toHaveLength(1);
+    await fill(app,'Filter saved models','local-b');
+    expect(()=>byLabel(app,'Edit Test model')).toThrow();
+    await press(app,'Enable Studio');
+    const saved=saveProviders.mock.lastCall[0];
+    expect(saved[0]).toMatchObject({label:'Studio',model:'local-b',disabled:true});
+    expect(askProvider).not.toHaveBeenCalled();
+    await act(async()=>app.unmount());
+    jest.mocked(loadProviders).mockResolvedValueOnce(saved);
+    app=await mount();await layout(app,1190,700);
+    await press(app,'Settings');await press(app,'Models');
+    expect(byLabel(app,'Select Studio, local-b').props.disabled).toBe(true);
+    await press(app,'Enable Studio');await press(app,'Select Studio, local-b');
+    expect(byLabel(app,'Select Studio, local-b').props.accessibilityState.selected).toBe(true);
+    await press(app,'Remove Studio');await clickAlert('Cancel');
+    expect(byLabel(app,'Edit Studio')).toBeDefined();
+  }finally{await act(async()=>app.unmount());}
+});
+
+test('Mini speech keeps unrelated workspace closed and refuses a second mic while busy', async () => {
+  const {OmiShortcuts, OmiVoice, OmiSecureStore} = NativeModules;
+  const events = {addListener: jest.fn(), removeListeners: jest.fn()};
+  const start = jest.fn(async () => true);
+  NativeModules.OmiVoice = {...events, start};
+  NativeModules.OmiShortcuts = {...events, updateMiniState: jest.fn()};
+  NativeModules.OmiSecureStore = fakePreferences({computerAccessMode: 'ask-sensitive'});
+  let finish!: (text: string) => void;
+  jest.mocked(askProvider).mockImplementationOnce(() => new Promise(resolve => {finish = resolve;}));
+  const app = await mount();
+  const mic = () => act(async () => {
+    DeviceEventEmitter.emit('OmiMiniCommand', {action: 'startDictation'});
+  });
+  try {
+    await mic();
+    await act(async () => {
+      DeviceEventEmitter.emit('OmiVoiceTranscript', {text: 'Explain the seasons', final: true});
+    });
+    expect(jest.mocked(askProvider).mock.lastCall?.[2]).toBe('');
+    await mic();
+    expect(start).toHaveBeenCalledTimes(1);
+    await act(async () => finish('Done'));
+    await mic();
+    expect(start).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => app.unmount());
+    Object.assign(NativeModules, {OmiShortcuts, OmiVoice, OmiSecureStore});
+  }
+});
+
+test('main typing signals laptop activity without forwarding draft text or marking Mini busy', async () => {
+  const old = NativeModules.OmiShortcuts;
+  const updateMiniState = jest.fn();
+  NativeModules.OmiShortcuts = {addListener: jest.fn(), removeListeners: jest.fn(), updateMiniState};
+  const app = await mount();
+  jest.useFakeTimers();
+  try {
+    await draft(app, 'Private unsent sentence');
+    const snapshot = () => updateMiniState.mock.lastCall?.[0];
+    expect(snapshot()).toMatchObject({phase:'working',busy:false,typing:true});
+    expect(JSON.stringify(snapshot())).not.toContain('Private unsent sentence');
+    await act(async () => {jest.advanceTimersByTime(1150);});
+    expect(snapshot().phase).toBe('idle');
+  } finally {
+    jest.useRealTimers();
+    await act(async () => app.unmount());
+    NativeModules.OmiShortcuts = old;
+  }
+});
+
+test('bounded browser batches and explicit calls',()=>{
+  const tabs={target:'Safari',tabAction:'new',tabCount:5};
+  expect(parseComputerCommand('Safari mein paanch tabs kholo')).toEqual(tabs);
+  expect(parseComputerCommands('Open five tabs of Safari. Search for trip ideas then open YouTube')).toEqual([
+    tabs,expect.objectContaining({target:'Safari',search:'trip ideas'}),expect.objectContaining({target:'Safari',url:'https://www.youtube.com'})]);
+  expect(parseComputerCommands('open 13 tabs in Safari')).toEqual([]);
+  expect(parseComputerCommands('open 9 tabs in Safari then open 7 tabs in Chrome')).toEqual([]);
+  expect(parseComputerCommands('open five tabs in Safari then open an unknown task')).toEqual([]);
+  expect(parseComputerCommand('Open WhatsApp, place a call to mom')).toEqual({target:'WhatsApp',chat:'mom',whatsappCall:'voice'});
+});
+
+test('five tabs use one native request and layouts survive relaunch',async()=>{
+  const previous=NativeModules.OmiSecureStore;
+  const prefs=fakePreferences();
+  prefs.values.computerAccessMode='ask-sensitive';
+  const controlBrowserTabs=jest.fn(async()=>6);
+  NativeModules.OmiSecureStore={...prefs,controlBrowserTabs};
+  let app=await mount();
+  try{
+    await draft(app,'open five tabs of Safari');
+    await press(app,'Send message');
+    expect(controlBrowserTabs.mock.calls).toEqual([['Safari','new:5']]);
+    await layout(app,1280,720);await press(app,'Settings');await press(app,'Appearance');
+    for(const name of ['Focus','Classic','Lounge','Console','Journal','Studio']){
+      await press(app,name+' layout');
+      expect(prefs.values.layoutName).toBe(name);
+      expect(byLabel(app,name+' layout').props.accessibilityState.checked).toBe(true);
+    }
+    await act(async()=>app.unmount());app=await mount();
+    await layout(app,1280,720);await press(app,'Settings');await press(app,'Appearance');
+    expect(byLabel(app,'Studio layout').props.accessibilityState.checked).toBe(true);
+  }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=previous;}
 });
