@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as d:
  Thread(target=server.serve_forever,daemon=True).start()
  page.write_text("""<body><script>
  async function check(){
- for(const name of ['index','mac','win','android','downloads','guide']){
+ for(const name of ['index','mac','win','android','downloads','guide','compare','recipes']){
  for(const width of [360,390,768,1360]){
  const frame=document.createElement('iframe');
  frame.width=width;frame.height=940;frame.src='../'+name+'.html';
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as d:
  try:
   out=subprocess.run([sys.argv[1],'--headless','--no-first-run','--disable-sync','--disable-background-networking','--host-resolver-rules=MAP api.github.com ~NOTFOUND','--user-data-dir='+d,'--virtual-time-budget=18000','--dump-dom',f'http://127.0.0.1:{server.server_port}/local-preview/check.html'],capture_output=True,text=True,timeout=30)
   assert out.returncode==0 and '<body>PASS</body>' in out.stdout, out.stdout[-220:]
-  print('Website smoke passed for six pages at four widths')
+  print('Website smoke passed for eight pages at four widths')
  finally:
   server.shutdown()
   server.server_close()

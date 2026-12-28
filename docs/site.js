@@ -104,7 +104,7 @@ function reset(device){
 }
 for(const device of document.querySelectorAll('.device')){
   const input=device.querySelector('input'),log=device.querySelector('.log');
-  function send(value){
+  function send(value,typed=false){
     const text=value.trim();if(!text)return;
     device.querySelector('.welcome').hidden=true;log.hidden=false;
     const question=document.createElement('p'),answer=document.createElement('p');
@@ -112,8 +112,9 @@ for(const device of document.querySelectorAll('.device')){
     const hint=/plan|launch/i.test(text)?'Plan a task':/write|draft/i.test(text)?'Write':/code|project/i.test(text)?'Explore code':null;
     answer.textContent='Omi · Demo\n'+(Object.hasOwn(samples,text)?samples[text]:samples[hint]||'Try “Plan a task” or “Write” for a sample reply. To ask your own question, download Omi and connect a model.');
     log.replaceChildren(question,answer);input.value='';react(6);
+    if(typed && typeof askLive==='function')askLive(text,answer);
   }
-  device.querySelector('form').onsubmit=e=>{e.preventDefault();send(input.value);};
+  device.querySelector('form').onsubmit=e=>{e.preventDefault();send(input.value,true);};
   input.oninput=()=>react(7);
   for(const button of device.querySelectorAll('[data-action]'))button.onclick=()=>{
     const value=button.dataset.action;
@@ -132,3 +133,27 @@ function tryChat(){
 el('tryChat').onclick=tryChat;
 if(el('try'))el('try').onclick=tryChat;
 if(el('reset'))el('reset').onclick=()=>document.querySelectorAll('.device').forEach(reset);
+
+for(const button of document.querySelectorAll('.use'))button.onclick=()=>{
+  const prompt=button.closest('article').querySelector('p').textContent;
+  try{sessionStorage.setItem('omi-example',prompt);location.href='index.html#demo';}
+  catch{button.textContent='Copy the example above to try it.';}
+};
+if(el('demo')&&location.hash==='#demo'){
+  try{
+    const example=sessionStorage.getItem('omi-example');
+    if(example){
+      sessionStorage.removeItem('omi-example');
+      for(const input of document.querySelectorAll('.device input'))input.value=example;
+    }
+  }catch{}
+}
+if(!motion.matches && 'IntersectionObserver' in window){
+  const observer=new IntersectionObserver(entries=>{
+    for(const entry of entries)if(entry.isIntersecting){
+      entry.target.classList.add('arrive');
+      observer.unobserve(entry.target);
+    }
+  },{threshold:.08});
+  document.querySelectorAll('.story,.collection article,#devices article,#setup li').forEach(item=>observer.observe(item));
+}

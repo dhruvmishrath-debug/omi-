@@ -21,3 +21,18 @@ h1{letter-spacing:-.055em;font-weight:610}em{letter-spacing:-.052em}.stage .desk
 .stage .desktop .room{width:71%;margin-left:6%}.stage .phone{right:2%;width:21%}.stage .desktop .starters{font-size:.95em}
 @media(max-width:680px){.stage .phone{width:min(83%,300px);right:auto}}
 @media(max-width:380px){nav{font-size:12px}.cta a{padding:12px}.cta{gap:10px}.cta button{font-size:12px}}
+.collection{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr));gap:18px;margin-top:24px}
+.collection article{background:linear-gradient(145deg,#fff,#f7f4fb);min-height:248px}.collection article:nth-child(2n){background:linear-gradient(145deg,#fff,#fff4eb)}.collection article:nth-child(3n){background:linear-gradient(145deg,#fff,#eff8f4)}
+.collection h3{line-height:1.15}.collection .more,.use{margin:10px 0 0;font-weight:600;color:#6341b5}.trial{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px;font-size:14px;margin:15px auto}.trial[hidden]{display:none}.trial label{background:#efe8fc;padding:9px 13px;border-radius:22px}.trial input{accent-color:#6645b6}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes bloom{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:no-preference){
+.intro h1,.lead h1,.intro .eyebrow,.lead .eyebrow{animation:rise .52s cubic-bezier(.22,.72,.3,1) backwards}
+.intro h1 em{display:inline-block;animation:rise .55s .12s backwards}
+.intro p,.intro .cta,.lead p{animation:rise .5s .18s backwards}
+.stage,.arrive,.menu:not([hidden]),.log p{animation:bloom .42s cubic-bezier(.18,.75,.21,1) backwards}
+.primary,.installer a,.use,.more,.cta button,.collection article,nav a{transition:transform .22s,background-color .22s,box-shadow .22s,color .2s}
+.primary:hover,.installer a:hover,.collection article:hover{transform:translateY(-3px);box-shadow:0 10px 24px #46327419}
+.use:hover,.more:hover,.cta button:hover{transform:translateX(3px)}
+.primary:active,.device button:active{transform:scale(.97)}
+}
