@@ -88,3 +88,6 @@ promo/omi-explainer/*.aiff
 # Google OAuth credentials
 client_secret_*.json
 google-desktop.json
+
+# Local-only preview artifacts
+/docs/local-preview/

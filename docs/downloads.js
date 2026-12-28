@@ -22,22 +22,48 @@ function installers(releases){
 }
 async function loadDownloads(){
   const status=document.getElementById('status');
-  try{
-    const res=await fetch('https://api.github.com/repos/'+repo+'/releases?per_page=50',{signal:AbortSignal.timeout(8000)});
-    if(!res.ok) throw Error('Unavailable');
-    const links=installers(await res.json());
-    for(const {id,label,href,version} of links){
-      const link=document.createElement('a');
-      link.href=href;
-      link.textContent='↓ Download for '+label;
-      link.title='Omi '+version;
-      document.getElementById(id).replaceChildren(link);
-    }
-    status.textContent=links.length?'Stable releases on GitHub':'Installers are being prepared';
-  }catch{
-    status.textContent='Could not check availability. See Releases ↗';
-    for(const [id,label] of targets)document.getElementById(id).firstElementChild.textContent=label+' · status unknown';
+  const available=new Set();
+  function render(id,label,href,version,preview=false){
+    const target=document.getElementById(id);
+    if(!target)return;
+    const link=document.createElement('a');
+    link.href=href;
+    link.textContent='↓ Download for '+label;
+    link.title=version;
+    if(preview)link.download=href.split('/').pop();
+    const note=document.createElement('small');
+    note.textContent=version;
+    target.replaceChildren(link,note);
+    available.add(id);
   }
+  const dmg='local-preview/Omi-macOS-arm64-preview.dmg';
+  if(document.getElementById('mac')&&['127.0.0.1','localhost','[::1]'].includes(location.hostname)){
+    try{
+      const res=await fetch(dmg,{method:'HEAD',cache:'no-store'});
+      if(res.ok&&Number(res.headers.get('Content-Length'))>1000000){
+        render('mac','Mac',dmg,'42 MB · Local preview · Ad hoc signed, not notarized',true);
+        status.textContent='Local Mac preview available';
+      }
+    }catch{}
+  }
+  let offline=false;
+  try{
+    const res=await fetch('https://api.github.com/repos/'+repo+'/releases?per_page=50',{signal:AbortSignal.timeout(6000)});
+    if(!res.ok)throw Error();
+    for(const item of installers(await res.json()))render(item.id,item.label,item.href,'Stable · '+item.version);
+  }catch{offline=true;}
+  for(const [id,label] of targets){
+    const target=document.getElementById(id);
+    if(!target||available.has(id))continue;
+    target.querySelector('button').textContent=offline?label+' · Check releases':label+' release pending';
+    if(offline){
+      const link=document.createElement('a');
+      link.href='https://github.com/'+repo+'/releases';
+      link.textContent='Check '+label+' releases ↗';
+      target.replaceChildren(link);
+    }
+  }
+  status.textContent=available.size?'Available packages shown below':offline?'Could not check releases':'Installers are being prepared';
 }
 if(typeof module!=='undefined')module.exports=installers;
 else loadDownloads();

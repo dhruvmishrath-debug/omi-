@@ -65,3 +65,5 @@ Run `node --test windows/omi-desktop/startup.test.cjs` from the repository root.
 
 
 For an offline renderer smoke test with an existing Chrome installation, pass the path to its executable as the first argument to `python windows/omi-desktop/browser-smoke.py` from the project root. Use `npm run dist -- --x64` in the Windows shell directory on a provisioned Windows builder. Verify the resulting installer with Authenticode and test on a clean PC before publishing. The shell does not package Python, Ollama or model weights.
+
+On a provisioned Windows signing builder, use `./prepare-release.ps1` to run the Node checks, build the x64 NSIS installer with publishing disabled, verify Authenticode status for the installer and executable, and print a SHA-256 hash. It expects dependencies, build caches and signing to be prepared separately. It will stop on an existing installer or invalid signature. A clean Windows install and launch test is still required.

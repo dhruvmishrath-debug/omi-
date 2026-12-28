@@ -135,7 +135,7 @@ The Tiny Worlds, Data Detective, and Front Desk demos make no hosted model or im
 
 ## Downloads and platform status
 
-The [Download Omi page source](docs/index.html) checks published stable releases for separate Mac, Windows and Android installers. See [hosting and release checks](docs/README.md) for preview instructions. The [Windows desktop guide](windows/omi-desktop/README.md) covers local models, keyboard shortcuts, folders, themes and compact mode.
+The [Omi website](docs/index.html) includes interactive desktop and phone previews, a draggable Khushi Mini and guides for [Mac](docs/mac.html), [Windows](docs/win.html) and [Android](docs/android.html). The [download center](docs/downloads.html) checks published stable releases for separate Mac, Windows and Android installers. See [hosting and release checks](docs/README.md) for preview instructions. The [Windows desktop guide](windows/omi-desktop/README.md) covers local models, keyboard shortcuts, folders, themes and compact mode.
 
 [Check GitHub Releases for available installers](https://github.com/dhruvmishrath-debug/omi-/releases)
 
