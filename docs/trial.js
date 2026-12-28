@@ -4,8 +4,8 @@ let askLive=null;
   try{
     const config=await fetch('/api/demo',{signal:AbortSignal.timeout(4500)});
     if(!config.ok||!config.headers.get('content-type')?.includes('application/json'))return;
-    const {origin}=await config.json();
-    if(!/^https:\/\/[a-z0-9-]+\.up\.railway\.app$/.test(origin))return;
+    const {origin,local}=await config.json();
+    if(!local&&!/^https:\/\/[a-z0-9-]+\.up\.railway\.app$/.test(origin))return;
     const day=new Date().toISOString().slice(0,10);
     const slot='omi-trial-'+day;
     const client=localStorage.getItem('omi-visitor')||crypto.randomUUID();
@@ -16,9 +16,15 @@ let askLive=null;
     function update(n){
       localStorage.setItem(slot,String(n));
       quota.textContent=n?n+' of 3 live replies left today':'Trial complete · Download Omi to continue with your own model.';
-      if(!n){live.checked=false;live.disabled=true;}
+      if(!n){live.checked=false;live.disabled=true;updateCaption();}
     }
     trial.hidden=false;
+    const caption=document.querySelector('.caption span')||document.querySelector('.caption');
+    function updateCaption(){
+      if(caption)caption.textContent=live.checked?'Groq AI · Typed questions are sent to Groq.':'Sample mode · Enable live AI above to ask your own question.';
+    }
+    live.onchange=updateCaption;
+    updateCaption();
     update(Number(localStorage.getItem(slot)??3));
     askLive=async(prompt,answer)=>{
       if(!live.checked)return;
@@ -26,7 +32,7 @@ let askLive=null;
       pending=true;
       answer.textContent='Thinking…';
       try{
-        const res=await fetch(origin+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+        const res=await fetch(local?'/api/chat':origin+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({client,prompt}),signal:AbortSignal.timeout(16000)});
         const data=await res.json();
         if(Number.isInteger(data.remaining))update(data.remaining);
