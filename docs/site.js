@@ -112,11 +112,11 @@ for(const device of document.querySelectorAll('.device')){
     const question=document.createElement('p'),answer=document.createElement('p');
     question.textContent=text;
     const hint=/plan|launch/i.test(text)?'Plan a task':/write|draft/i.test(text)?'Write':/code|project/i.test(text)?'Explore code':null;
-    answer.textContent='Omi · Demo\n'+(Object.hasOwn(samples,text)?samples[text]:samples[hint]||'Try “Plan a task” or “Write” for a sample reply. To ask your own question, download Omi and connect a model.');
+    answer.textContent=(Object.hasOwn(samples,text)?samples[text]:samples[hint]||'Try “Plan a task” or “Write” for a sample reply. To ask your own question, download Omi and connect a model.');
     log.replaceChildren(question,answer);input.value='';react(6);
     if(typed && typeof askLive==='function')askLive(text,answer);
   }
-  device.querySelector('form').onsubmit=e=>{e.preventDefault();send(input.value,true);};
+  device.querySelector('form').onsubmit=e=>{e.preventDefault();if(!input.value.trim()){input.focus({preventScroll:true});return;}send(input.value,true);};
   input.oninput=()=>react(7);
   for(const button of device.querySelectorAll('[data-action]'))button.onclick=()=>{
     const value=button.dataset.action;

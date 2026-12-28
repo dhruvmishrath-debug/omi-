@@ -60,7 +60,13 @@ with tempfile.TemporaryDirectory() as d:
  const send=dev.querySelector('form button');send.scrollIntoView({block:'center',behavior:'instant'});const r=send.getBoundingClientRect();
  ok(d.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===send,'send covered');
  dev.querySelector('input').value='<sample>';dev.querySelector('form').requestSubmit();
- ok(dev.querySelector('.log').textContent.includes('<sample>'),'chat');
+ const log=dev.querySelector('.log').textContent;
+ ok(log.includes('<sample>')&&!log.includes('Omi · Demo'),'chat');
+ let invalid=false;
+ dev.querySelector('input').oninvalid=()=>{invalid=true;};
+ send.click();
+ dev.querySelector('input').value='   ';dev.querySelector('form').requestSubmit();
+ ok(!invalid&&dev.querySelector('.log').textContent===log,'empty submit');
  }
  if(name==='index'||name==='mac'){
    if(width<681&&name==='index')d.querySelector('#desktopDemo').click();
