@@ -48,32 +48,10 @@ async function loadDownloads(){
   }
   let offline=false;
   try{
-    const res=await fetch('https://api.github.com/repos/'+repo+'/releases?per_page=50',{signal:AbortSignal.timeout(6000)});
+    const res=await fetch('https://api.github.com/repos/'+repo+'/releases?per_page=50',{signal:AbortSignal.timeout(3000)});
     if(!res.ok)throw Error();
     for(const item of installers(await res.json()))render(item.id,item.label,item.href,'Stable · '+item.version);
   }catch{offline=true;}
-  for(const [id,label] of targets){
-    const target=document.getElementById(id);
-    if(!target||available.has(id))continue;
-    const details={
-      mac:['Mac preview','The public DMG is awaiting distribution signing and notarization.'],
-      win:['Windows build','The installer needs signing and a clean Windows install test.'],
-      android:['Android build','The APK needs a release signature and a Google sign-in check before installation.']
-    };
-    const [title,reason]=details[id];
-    const badge=document.createElement('strong'),note=document.createElement('small'),link=document.createElement('a');
-    badge.textContent=title;
-    note.textContent=reason;
-    link.href='https://github.com/'+repo+(id==='android'?'/actions?query=branch%3Aomi%2Fwindows-download-center':'/releases');
-    link.textContent=id==='android'?'View build progress ↗':'Check releases ↗';
-    target.replaceChildren(badge,note,link);
-    if(offline){
-      const link=document.createElement('a');
-      link.href='https://github.com/'+repo+'/releases';
-      link.textContent='Check '+label+' releases ↗';
-      target.replaceChildren(link);
-    }
-  }
   status.textContent=available.size?'Available packages shown below':offline?'Could not check releases':'No public installers yet';
 }
 if(typeof module!=='undefined')module.exports=installers;

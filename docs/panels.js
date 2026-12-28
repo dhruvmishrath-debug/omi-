@@ -10,7 +10,6 @@ function workspacePanels(device){
     Settings:'Choose a look for this workspace. Changes here last until this page reloads.',
     Search:'Find a conversation by typing part of its title. Select a result to read it in Chat.',
     History:'Continue a previous conversation. Try a launch plan from the computer or a weekend idea from the phone.',
-    Mode:'Ask for an answer, Plan before making changes, or choose Code for project work in the installed app.',
     Images:'Review visual material from a project. This is the sunset artwork from the Omi home screen.',
     Attachments:'In the installed app you can add an image or file to a question. This page uses the Omi landscape so you can try it privately.',
     Models:'Choose where requests are processed. A local model runs on your computer. Hosted models send prompts to a provider and may incur charges.',
@@ -99,8 +98,6 @@ function workspacePanels(device){
     }else if(name==='Settings'){
       line('Workspace appearance');body.append(button('Violet',()=>device.classList.add('violet')),button('Classic',()=>device.classList.remove('violet')));
       link('Setup & privacy ↗','guide.html');
-    }else if(name==='Mode'){
-      for(const mode of ['Ask','Plan','Code'])body.append(button(mode,()=>{modeButton.textContent=mode+' ⌄';close();device.querySelector('.room input').placeholder={Ask:'Ask Omi anything…',Plan:'What would you like to plan?',Code:'Describe a change to your project…'}[mode];}));
     }else if(name==='Images'||name==='Attachments'){
 
       const img=document.createElement('img');img.src='scene.png';img.alt='Sunset landscape';body.append(img);
@@ -111,9 +108,8 @@ function workspacePanels(device){
     }
   }
   const tools=device.querySelector('.tools');
-  const modeButton=button('Ask ⌄',()=>open('Mode'));
   const add=button('＋',()=>open('Attachments'));add.setAttribute('aria-label','Preview attachments');
-  tools.firstChild.replaceWith(add);tools.querySelector('span').replaceWith(modeButton);
+  tools.firstChild.replaceWith(add);
   const model=button('Models ⌄',()=>open('Models'));model.className='local';tools.querySelector('span.local').replaceWith(model);
   if(phone){
     const switcher=device.querySelector('.switch');

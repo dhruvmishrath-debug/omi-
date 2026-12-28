@@ -55,7 +55,9 @@ with tempfile.TemporaryDirectory() as d:
  d.querySelector('#showMini').click();ok(!pet.hidden,'show');
  pet.dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowLeft'}));ok(pet.style.left,'move');
  if(name==='index'||name==='downloads'||name==='mac')ok(d.querySelector('#mac a[download]'),'DMG');
+ for(const card of d.querySelectorAll('.installer'))ok(card.querySelector('a[href]')&&!card.querySelector('button[disabled]'),'immediate release links');
  for(const dev of d.querySelectorAll('.device')){
+ ok(dev.querySelector('.tools span').textContent==='Ask'&&!dev.querySelector('.tools button')?.textContent.includes('Ask')&&!dev.querySelector('.tools').textContent.includes('⌄ Ask'),'Ask only');
  if(!dev.offsetWidth)continue;
  const send=dev.querySelector('form button');send.scrollIntoView({block:'center',behavior:'instant'});const r=send.getBoundingClientRect();
  ok(d.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===send,'send covered');
