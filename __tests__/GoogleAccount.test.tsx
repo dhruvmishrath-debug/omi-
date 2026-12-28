@@ -53,3 +53,23 @@ test('Android handles cancellation, retry and logout without exposing credential
   expect(current.profile).toBeNull();
   await act(async () => app.unmount());
 });
+
+test('Android blocks unavailable Play services, reports certificate mismatch and can retry',async()=>{
+  Object.assign(Platform,{OS:'android'});
+  const {GoogleSignin:g}=require('@react-native-google-signin/google-signin');
+  g.signIn.mockClear();
+  g.hasPlayServices.mockResolvedValueOnce(false).mockResolvedValue(true);
+  g.signIn.mockRejectedValueOnce({code:10}).mockResolvedValueOnce({type:'success',data:{user:profile}});
+  let app!:Renderer.ReactTestRenderer;
+  await act(async()=>{app=Renderer.create(<Probe/>);});
+  await act(async()=>current.toggle());
+  expect(g.signIn).not.toHaveBeenCalled();
+  expect(current.error).toContain('Play services');
+  await act(async()=>current.toggle());
+  expect(current.error).toContain('SHA-1');
+  await act(async()=>current.toggle());
+  expect(current.profile).toEqual(profile);
+  expect(current.error).toBe('');
+  expect(g.configure).toHaveBeenLastCalledWith({scopes:['https://www.googleapis.com/auth/drive.appdata']});
+  await act(async()=>app.unmount());
+});
