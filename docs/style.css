@@ -81,5 +81,16 @@ h1{letter-spacing:-.055em;font-weight:610}em{letter-spacing:-.052em}.stage .desk
 @media(prefers-reduced-motion:no-preference){
 #sky svg,#sky .orb,#sky .sun,#sky .moon,#sky .clouds,#sky .stars{transition:transform .48s cubic-bezier(.23,.85,.23,1.08),opacity .26s ease,background-color .4s ease}
 #sky:active svg{transform:scale(.95)}
-.changing,.changing :is(body,nav,footer,article,li,p,small,.second,.modes div,.quote,.trial label,em,.eyebrow,.heading span){transition:background-color .38s ease,color .32s ease,border-color .38s ease}
+
+}
+
+@media(prefers-reduced-motion:no-preference){
+ ::view-transition-group(root){animation:none}
+ ::view-transition-image-pair(root){isolation:isolate}
+ ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+ ::view-transition-new(root){animation:sky-reveal 760ms cubic-bezier(.33,.02,.2,1) both}
+ @keyframes sky-reveal{
+  from{clip-path:circle(0px at var(--sky-origin))}
+  to{clip-path:circle(var(--sky-radius) at var(--sky-origin))}
+ }
 }
