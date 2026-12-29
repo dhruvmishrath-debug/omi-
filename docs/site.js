@@ -128,7 +128,7 @@ for(const device of document.querySelectorAll('.device')){
 function tryChat(){
   openMenu(false);
   const device=[...document.querySelectorAll('.device')].find(d=>d.offsetWidth);
-  if(!device){location.href='index.html#demo';return;}
+  if(!device){location.href='/home#demo';return;}
   device.panels.close();
   device.scrollIntoView({block:'center'});const input=device.querySelector('input');
   if(!input.value)input.value='Help me plan a launch';
@@ -140,7 +140,7 @@ if(el('reset'))el('reset').onclick=()=>document.querySelectorAll('.device').forE
 
 for(const button of document.querySelectorAll('.use'))button.onclick=()=>{
   const prompt=button.closest('article').querySelector('p').textContent;
-  try{sessionStorage.setItem('omi-example',prompt);location.href='index.html#demo';}
+  try{sessionStorage.setItem('omi-example',prompt);location.href='/home#demo';}
   catch{button.textContent='Copy the example above to try it.';}
 };
 if(el('demo')&&location.hash==='#demo'){
@@ -171,3 +171,22 @@ if(el('desktopDemo')){
   el('desktopDemo').onclick=()=>switchDevice(true);
   el('mobileDemo').onclick=()=>switchDevice(false);
 }
+for(const b of document.querySelectorAll('.winChoices button')){
+ b.onclick=()=>{
+  for(const choice of b.parentElement.children)choice.setAttribute('aria-pressed',String(choice===b))
+  const shot=document.querySelector('#windows-shots img')
+  shot.src=b.dataset.image
+  shot.alt='Omi on Windows · '+b.textContent
+  el('winNote').textContent=b.textContent+' · Captured on Windows'
+ }
+}
+
+const windowsView=document.querySelector('#windows-preview .desktop')
+if(windowsView)windowsView.addEventListener('keydown',event=>{
+ if(!event.ctrlKey||event.altKey||event.isComposing)return
+ const name={n:'New chat',k:'Search'}[event.key.toLowerCase()]
+ if(!name)return
+ event.preventDefault()
+ windowsView.querySelector('[data-action="'+name+'"]').click()
+ windowsView.querySelector('.workspacePanel:not([hidden]) input')?.focus()
+})

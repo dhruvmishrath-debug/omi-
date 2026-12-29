@@ -51,9 +51,9 @@ function workspacePanels(device){
       'App.tsx':'export default function App() { return <Workspace />; }',
       'companion/':'desktop.html   ·   host.py   ·   MobileApp.tsx'};
     if(name==='Browser'){
-      const pages=[['Overview','index.html','One workspace. Across your screens.','Chat, plan and code with your desktop companion.'],
-        ['Downloads','downloads.html','Download Omi','Check Mac, Windows and Android availability.'],
-        ['Guide','guide.html','Start with Omi','Choose a model and connect your own devices.']];
+      const pages=[['Home','/home','Your work, in one place.','Chat, plan and code with your desktop companion.'],
+        ['Downloads','/downloads','Download Omi','Check Mac, Windows and Android availability.'],
+        ['Guide','/guide','Start with Omi','Choose a model and connect your own devices.']];
       let current=0;
       function render(){
         const [label,url,title,copy]=pages[current];
@@ -97,14 +97,14 @@ function workspacePanels(device){
       field.oninput=()=>{for(const b of body.querySelectorAll('button'))b.hidden=!b.textContent.toLowerCase().includes(field.value.trim().toLowerCase());};
     }else if(name==='Settings'){
       line('Workspace appearance');body.append(button('Violet',()=>device.classList.add('violet')),button('Classic',()=>device.classList.remove('violet')));
-      link('Setup & privacy ↗','guide.html');
+      link('Setup & privacy ↗','/guide');
     }else if(name==='Images'||name==='Attachments'){
 
       const img=document.createElement('img');img.src='scene.png';img.alt='Sunset landscape';body.append(img);
-      link('See the desktop workflow ↗','mac.html');
+      link('See the desktop workflow ↗','/mac');
     }else{
       line(name==='Automations'?'Example schedule · Review launch notes on Monday at 9 AM. No jobs are scheduled by this preview.':'Settings → Models');
-      link('Read the setup guide ↗','guide.html');
+      link('Read the setup guide ↗','/guide');
     }
   }
   const tools=device.querySelector('.tools');
@@ -113,7 +113,7 @@ function workspacePanels(device){
   const model=button('Models ⌄',()=>open('Models'));model.className='local';tools.querySelector('span.local').replaceWith(model);
   if(phone){
     const switcher=device.querySelector('.switch');
-    const home=button('Phone',close),mac=button('Mac',()=>{location.href='mac.html#workspace';});
+    const home=button('Phone',close),mac=button('Mac',()=>{location.href='/mac#workspace';});
     switcher.replaceChildren(home,mac);
   }else{
     status('Chat');

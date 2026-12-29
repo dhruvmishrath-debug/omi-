@@ -1,0 +1,77 @@
+body{max-width:1350px;padding:0 5.2%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{position:relative;z-index:8;display:flex;gap:20px;justify-content:space-between;padding:18px 0;border-bottom:1px solid #978aa32e}
+.brand{letter-spacing:-1.6px;font-size:26px;gap:9px}.brand img{width:40px;height:40px;border-radius:12px;background:#fff}
+nav{gap:clamp(14px,2vw,30px)}nav a{padding:10px 0}nav a[aria-current]{box-shadow:inset 0 -2px #9267ec}
+#account,#dismiss{padding:10px 19px;border-radius:99px;border:1px solid #91879e75;white-space:nowrap}
+#sky{width:54px}#menuToggle{display:none}
+.hero{text-align:center;padding:clamp(36px,5vw,72px) 0 0}
+.kicker{display:inline-flex;align-items:center;gap:9px;letter-spacing:.115em;font-size:11px;text-transform:uppercase;font-weight:650;color:#66449e}
+.kicker:before{content:'';background:#8e55ec;width:7px;height:7px;border-radius:50%;box-shadow:0 0 0 4px #9f6eff25}
+.hero h1{font-size:clamp(48px,6.55vw,92px);letter-spacing:-.07em;margin:16px 0 18px;font-weight:610;line-height:1.03}
+.hero h1 em{font-weight:400;letter-spacing:-.065em}
+.hero>p,.lead>p{font-size:clamp(17px,1.55vw,22px);line-height:1.42;letter-spacing:-.025em;max-width:780px;margin:0 auto 24px}
+#primaryDevice,.installer button.primary,#action{background:#6832cf;color:white;padding:14px 26px;box-shadow:0 5px 13px #6b40c41a;border-radius:100px;font-weight:590}
+#primaryDevice:hover,.installer button.primary:hover,#action:hover{background:#5221ad;transform:translateY(-2px)}
+.choose{display:flex;flex-direction:column;align-items:center;gap:9px}.choose a+a,.link{font-size:14px;font-weight:550;text-decoration:underline;text-underline-offset:4px}
+#platformNote:empty{display:none}
+.frame{position:relative;border-radius:32px;background:radial-gradient(ellipse at 18% 117%,#ffb383,transparent 52%),radial-gradient(ellipse at 87% 15%,#b195ef,transparent 54%),linear-gradient(125deg,#efe9ff,#b9a5ef 50%,#f9c5b3);padding:4% 6% 0;overflow:hidden;margin:34px auto 0;max-width:1100px;box-shadow:inset 0 0 0 1px #59478b18}
+.frame img{display:block;width:100%;height:auto;border-radius:15px 15px 0 0;box-shadow:0 16px 36px #32235556}
+.previewHead{margin:74px auto 22px;text-align:center}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin:32px auto 60px;max-width:1100px}
+.tiles article{border:1px solid #9987bd40;border-radius:22px;padding:26px;background:#fff}
+.tiles h3{font-size:22px;margin:14px 0 6px}
+.tiles p{line-height:1.55}.tiles img{background:#6935c8;width:42px;height:42px;object-fit:contain;padding:10px;border-radius:13px}
+.creator{margin:70px auto 0;display:flex;align-items:center;justify-content:space-between;gap:20px;border-radius:26px;background:linear-gradient(120deg,#eee7fd,#fcefe5);padding:42px 5%;flex-wrap:wrap}
+.creator p{margin:6px 0 0;font-size:19px;color:inherit}.creator h2{font-size:32px}
+#access{width:min(414px,90vw);padding:32px;border:1px solid #9f8cba56;background:#fffcfa;color:inherit;border-radius:26px;box-shadow:0 28px 90px #110b342c}
+#access::backdrop{background:#120b305f;backdrop-filter:blur(6px)}
+#access h2{font-size:28px;margin:10px 0}#access p{margin-bottom:24px}#dismiss{margin-left:8px}
+[aria-disabled=true]{opacity:.85}.installer button.primary{display:block;width:100%;padding:13px 14px}
+#mini{width:70px}#devices{gap:20px}#devices article{min-width:0}
+#privacy,#questions,.creator{scroll-margin:20px}
+[data-sky=night] .creator{background:linear-gradient(120deg,#2d2145,#37292f)}
+[data-sky=night] .kicker{color:#c9abff}
+[data-sky=night] #access{background:#211f2c;color:#f4f1fc}
+[data-sky=night] .brand{color:#fff}
+@media(max-width:960px){
+header{flex-wrap:nowrap;gap:6px;padding:12px 0}.headerActions{gap:10px;margin-left:auto}
+#account{padding:8px 12px}#menuToggle{display:block;font-size:22px;width:38px;height:44px}
+header nav{display:none}header.expanded nav{display:grid;grid-template-columns:1fr 1fr;position:absolute;top:100%;left:0;right:0;border:1px solid #9684bb52;border-radius:18px;background:#fff;padding:20px;gap:8px;box-shadow:0 18px 40px #34285422;font-size:16px}
+[data-sky=night] header.expanded nav{background:#25202e}
+.tiles{gap:12px}.tiles article{padding:16px}
+}
+@media(max-width:680px){
+.hero h1{font-size:clamp(44px,12.4vw,62px)}.hero h1 em{display:block}
+.hero>p{max-width:340px}.frame{padding:4% 3% 0;border-radius:18px;margin-top:26px}.frame img{border-radius:8px 8px 0 0}
+.tiles{grid-template-columns:1fr;gap:10px;margin-top:18px}.tiles img{float:left;margin-right:14px}.tiles h3{margin:0 0 4px;font-size:19px}.tiles p{font-size:15px;padding-left:56px}.creator{padding:28px 22px}
+#mini{width:52px;bottom:8px;right:6px}#sky{width:46px}.brand{font-size:22px}.brand img{width:34px;height:34px}
+footer{flex-wrap:wrap;gap:14px}#devices{gap:16px}.lead{margin:36px auto 20px}
+}
+@media(prefers-reduced-motion:no-preference){.hero h1{animation:rise .42s ease-out}.frame{animation:bloom .45s ease-out}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+/* Keep the hero legible during first paint and on warm visits. */
+.hero h1,.frame{animation:none}
+.hero #platformNote{min-height:20px;display:block}
+.lead .installer>strong,.lead .installer>small{text-align:center;min-height:0}
+.lead .installer>small{margin:4px 0 14px}
+.lead .installer [aria-disabled]{display:none}
+footer{padding-right:64px}
+@media(max-width:680px){.tiles article{display:grid;grid-template-columns:42px 1fr;gap:4px 14px}.tiles img{grid-row:1/3}.tiles p{padding-left:0}.tiles h3{margin:0}.lead .installer{max-width:95%}}
+#windows-shots{text-align:center;scroll-margin:24px}
+.winChoices{display:inline-flex;background:#9274d51a;border:1px solid #886db450;border-radius:32px;padding:5px}
+.winChoices button{padding:9px 17px;font-size:14px;border-radius:22px;font-weight:600}
+.winChoices [aria-pressed=true]{background:#6733cb;color:white}
+#windows-shots .frame{margin-top:18px;padding:3.5%;max-width:980px}
+#windows-shots img{border-radius:12px}
+#winNote{margin-top:14px;font-size:14px}
+
+#windows-preview{max-width:1050px;margin:30px auto;scroll-margin:18px}
+.winBar{display:flex;justify-content:space-between;padding:10px 18px;background:#19191c;color:#eee;border-radius:16px 16px 0 0;font:13px 'Segoe UI',system-ui}
+#windows-preview .single{margin:0;width:100%;max-width:none;padding:0}
+#windows-preview .desktop{width:100%;border-radius:0 0 16px 16px}
+#windows-preview .traffic{justify-content:space-between;padding:0 .7em}
+#windows-preview .caption{justify-content:center;margin-top:14px}
+
+#windows-shots h2{margin:48px 0 22px}
+@media(max-width:1100px) and (min-width:961px){nav{gap:12px}#account{font-size:13px;padding:8px}}
+@media(max-width:600px){#account{white-space:normal;font-size:12px;line-height:1.2;max-width:100px}header .brand{gap:3px}}
