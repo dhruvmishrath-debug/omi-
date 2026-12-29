@@ -15,8 +15,8 @@ module.exports=async function chat(req,res){
   // Signed, first-party allowance. No prompts are included in the cookie.
   const sign=n=>createHmac('sha256',key).update('omi-web-trial:'+day+':'+n).digest('base64url');
   const token=(req.headers.cookie||'').split(/; */).find(x=>x.startsWith('__Host-omi-trial='))?.split('=')[1];
-  const used=[1,2,3].find(n=>sign(n)===token)||0;
-  if(used===3)return res.status(429).json({remaining:0,error:'Three replies used today.'});
+  const used=[1,2,3,4,5,6].find(n=>sign(n)===token)||0;
+  if(used===6)return res.status(429).json({remaining:0,error:'Six replies used today.'});
   try{
     const response=await fetch('https://api.groq.com/openai/v1/chat/completions',{
       method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},
@@ -30,6 +30,6 @@ module.exports=async function chat(req,res){
     const reply=(await response.json()).choices?.[0]?.message?.content?.trim();
     if(!reply)return fail(503,'No reply received.');
     res.setHeader('Set-Cookie','__Host-omi-trial='+sign(used+1)+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400');
-    return res.status(200).json({reply,remaining:2-used});
+    return res.status(200).json({reply,remaining:5-used});
   }catch{return fail(503,'Unable to reach Groq. Try again later.');}
 };

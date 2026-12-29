@@ -34,10 +34,10 @@ export function createDemo({origin,key,enabled=false,dbPath=':memory:',call=fetc
     let remaining;
     try{
       db.prepare('DELETE FROM usage WHERE day < ?').run(day);
-      if(count.get(day,client)?.n>=3)return send(429,{remaining:0});
+      if(count.get(day,client)?.n>=6)return send(429,{remaining:0});
       if(count.get(day,'total')?.n>=limit)return send(429,{error:'Daily demo capacity reached.'});
       reserve.get(day,'total');
-      remaining=3-reserve.get(day,client).n;
+      remaining=6-reserve.get(day,client).n;
     }catch{return send(503,{});}
     active++;
     try{

@@ -9,9 +9,9 @@ async function fixture(t,opts={}){
   t.after(()=>server.close());
   return (client=id,from=origin,prompt='hello')=>fetch('http://127.0.0.1:'+server.address().port+'/chat',{method:'POST',headers:{origin:from,'content-type':'application/json'},body:JSON.stringify({client,prompt})});
 }
-test('three replies shared across pages, fourth blocked',async t=>{
+test('six replies shared across pages, seventh blocked',async t=>{
   const send=await fixture(t);
-  for(const remaining of [2,1,0])assert.deepEqual(await (await send()).json(),{remaining,reply:'hello'});
+  for(const remaining of [5,4,3,2,1,0])assert.deepEqual(await (await send()).json(),{remaining,reply:'hello'});
   assert.equal((await send()).status,429);
 });
 test('disabled by default and rejects other origins',async t=>{

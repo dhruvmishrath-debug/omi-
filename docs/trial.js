@@ -7,7 +7,7 @@ let askLive=null;
     const {origin,local}=await config.json();
     if(!local&&!/^https:\/\/[a-z0-9-]+\.up\.railway\.app$/.test(origin))return;
     const day=new Date().toISOString().slice(0,10);
-    const slot='omi-trial-'+day;
+    const slot='omi-trial-six-'+day;
     const client=localStorage.getItem('omi-visitor')||crypto.randomUUID();
     localStorage.setItem('omi-visitor',client);
     const live=document.getElementById('live'),quota=document.getElementById('quota');
@@ -15,7 +15,7 @@ let askLive=null;
     let pending=false;
     function update(n){
       localStorage.setItem(slot,String(n));
-      quota.textContent=n?n+' of 3 live replies left today':'Trial complete · Download Omi to continue with your own model.';
+      quota.textContent=n?n+' of 6 live replies left today':'Trial complete · Download Omi to continue with your own model.';
       if(!n){live.checked=false;live.disabled=true;updateCaption();}
     }
     trial.hidden=false;
@@ -25,7 +25,7 @@ let askLive=null;
     }
     live.onchange=updateCaption;
     updateCaption();
-    update(Number(localStorage.getItem(slot)??3));
+    update(Number(localStorage.getItem(slot)??6));
     askLive=async(prompt,answer)=>{
       if(!live.checked)return;
       if(pending){answer.textContent='Please wait for the current answer.';return;}
