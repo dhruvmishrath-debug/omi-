@@ -14,6 +14,8 @@ function rewrite(s){
  return s
 }
 async function build(){
+ for(const file of ['mac-alert.webp','mac-privacy.webp','mac-security.webp'])asset(file,fs.readFileSync('media/'+file))
+ asset('mac-guide.css',fs.readFileSync('mac-guide.css','utf8').replace(/\s+/g,' '))
  asset('omi-loop.png',fs.readFileSync('omi-loop.png'))
  for(const icon of fs.readdirSync('icons').filter(f=>f.endsWith('.png')))asset('icons/'+icon,fs.readFileSync('icons/'+icon))
  for(const img of ['screen','small','settings','scene','mini'])asset(img+(!['scene','mini'].includes(img)?'.webp':'.png'),fs.readFileSync('media/'+img+'.webp'),img+'.webp')
