@@ -21,12 +21,15 @@ module.exports=async function chat(req,res){
     const response=await fetch('https://api.groq.com/openai/v1/chat/completions',{
       method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},
       redirect:'error',signal:AbortSignal.timeout(12000),
-      body:JSON.stringify({model:'llama-3.1-8b-instant',max_completion_tokens:200,messages:[
+      body:JSON.stringify({model:'openai/gpt-oss-20b',reasoning_effort:'low',max_completion_tokens:512,messages:[
         {role:'system',content:'You are Omi on the Omi website. Reply concisely in the language of the question. Never ask for credentials or claim to have accessed or changed files, screens, devices or accounts.'},
         {role:'user',content:prompt.trim()}
       ]})
     });
-    if(!response.ok)return fail(503,response.status===429?'Groq is at capacity. Try again later.':'Groq could not answer. Check the service configuration.');
+    if(!response.ok){
+      const message={401:'Groq rejected the configured API key.',403:'Groq access denied for this project.',404:'The configured Groq model is unavailable.',400:'Groq rejected the model or request settings.',429:'Groq is at capacity. Try again later.'};
+      return fail(503,message[response.status]||'Groq could not answer. Try again later.');
+    }
     const reply=(await response.json()).choices?.[0]?.message?.content?.trim();
     if(!reply)return fail(503,'No reply received.');
     res.setHeader('Set-Cookie','__Host-omi-trial='+sign(used+1)+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400');

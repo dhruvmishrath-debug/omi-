@@ -44,7 +44,7 @@ export function createDemo({origin,key,enabled=false,dbPath=':memory:',call=fetc
       const response=await call('https://api.groq.com/openai/v1/chat/completions',{
         method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},
         signal:AbortSignal.timeout(12000),redirect:'error',
-        body:JSON.stringify({model:'llama-3.1-8b-instant',max_completion_tokens:180,
+        body:JSON.stringify({model:'openai/gpt-oss-20b',reasoning_effort:'low',max_completion_tokens:512,
           messages:[{role:'system',content:'You are Omi in a website demo. Answer briefly in the user language. You have no access to files, screens or tools. Never claim to perform actions. Never request credentials.'},{role:'user',content:prompt.trim()}]})
       });
       if(!response.ok)throw Error();
