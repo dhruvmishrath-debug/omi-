@@ -57,7 +57,10 @@ module.exports=async(req,res)=>{
   }catch{}
  }
  const session=enabled&&read('session')
- if(op==='session')return end(200,{enabled,logged:!!session})
+ if(op==='session')return end(200,{enabled,logged:!!session,available:{
+  mac:fs.existsSync('packages/Omi-macOS-arm64-preview.dmg'),
+  windows:Boolean(process.env.OMI_WINDOWS_110_KEY)&&[0,1,2].every(i=>fs.existsSync('vault/w'+i+'.bin'))
+ }})
  if(!enabled)return end(503)
  if(op==='logout'){for(const id of ['flow','session','continue','ticket'])set(id,'',0);return end(204)}
  if(op==='login'){
