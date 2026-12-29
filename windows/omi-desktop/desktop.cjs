@@ -28,13 +28,19 @@ function preferences(dir){
     }
   };
 }
-function register({ipcMain,dialog,shell,app},getWindow,getOrigin){
+function register({ipcMain,dialog,shell,app},getWindow,getOrigin,getFolder=()=>null){
   const prefs=preferences(app.getPath('userData'));
   let normal;
   ipcMain.handle('omi:desktop',async(event,action,data)=>{
     const win=getWindow();
     if(!win || event.sender!==win.webContents || event.senderFrame!==win.webContents.mainFrame ||
        new URL(event.senderFrame.url).origin!==getOrigin())throw Error('Unknown window');
+    if(action==='files'){
+      const root=getFolder()
+      if(!root)return null
+      const entries=await fs.promises.readdir(root,{withFileTypes:true})
+      return entries.filter(e=>!e.name.startsWith('.')&&(e.isFile()||e.isDirectory())).map(e=>e.name+(e.isDirectory()?'/':'')).sort()
+    }
     if(action==='read')return prefs.read();
     if(action==='save')return prefs.write(data);
     if(action==='mini'){

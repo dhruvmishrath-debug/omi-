@@ -2,7 +2,7 @@ name: Windows installer review
 on:
   workflow_dispatch:
   push:
-    branches: [omi/windows-download-center]
+    branches: [omi/windows-desktop-1-1]
     paths: ['windows/omi-desktop/**', '.github/workflows/windows.yml']
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
       - run: npm run dist -- --x64 --publish never
       - name: Install on disposable Windows VM and verify payload
         run: |
-          $installer = (Resolve-Path 'dist/Omi-Setup-1.0.0.exe').Path
+          $installer = (Resolve-Path 'dist/Omi-Setup-1.1.0.exe').Path
           $dir = Join-Path $env:RUNNER_TEMP 'OmiReview'
           $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$dir" -PassThru
           if (!$process.WaitForExit(120000) -or $process.ExitCode -ne 0) { throw 'Silent install failed' }
@@ -51,6 +51,16 @@ jobs:
             if ($app.MainWindowTitle -ne 'Set up Omi workspace') { throw 'Setup dialog missing' }
             Write-Output 'Installed Omi opened setup'
           } finally { if (!$app.HasExited) { $app.Kill($true) } }
+      - name: Exercise installed Electron application
+        run: |
+          npm install --no-save --no-audit --no-fund playwright-core@1.56.1
+          $env:OMI_PYTHON = (Get-Command python).Source
+          node installed-test.cjs "$env:RUNNER_TEMP/OmiReview/Omi.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-screens
+          path: windows/omi-desktop/windows-*.png
+          retention-days: 3
       - name: Test renderer with synthetic data
         run: python browser-smoke.py "C:\Program Files\Google\Chrome\Application\chrome.exe"
       - uses: actions/upload-artifact@v4

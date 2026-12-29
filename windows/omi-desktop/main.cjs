@@ -4,7 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 let hostProcess;
-let mainWindow;
+let mainWindow, selectedFolder;
 let hostOutput = '';
 let hostOrigin = '';
 let hostKey = '';
@@ -19,6 +19,7 @@ function companionDirectory() {
 function startHost(workspace = '') {
   if (starting) return;
   starting = true;
+  selectedFolder=workspace;
   const companion = companionDirectory();
   const host = path.join(companion, 'host.py');
   if (!fs.existsSync(host)) {
@@ -99,7 +100,8 @@ function openWindow() {
 }
 
 app.whenReady().then(async () => {
-  require('./desktop.cjs').register(require('electron'),()=>mainWindow,()=>hostOrigin);
+  require('./desktop.cjs').register(require('electron'),()=>mainWindow,()=>hostOrigin,()=>selectedFolder);
+  if(process.argv?.includes("--chat-only"))return startHost();
   const choice = await dialog.showMessageBox({
     type: 'info',
     title: 'Set up Omi workspace',

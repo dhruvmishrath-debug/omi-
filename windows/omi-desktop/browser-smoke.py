@@ -8,7 +8,7 @@ root = Path(__file__).resolve().parents[2]
 html = (root / 'companion/desktop.html').read_text()
 fixture = """
 <script>
-let saved={},stopped=false;
+window.onerror=(m)=>parent.postMessage('error '+m,'*');window.onunhandledrejection=e=>parent.postMessage('error '+e.reason,'*');let saved={},stopped=false;
 const turns={Legacy:[{role:'user',text:'a secret garden'}],Phone:[{role:'user',text:'hi',origin:'phone'}]};
 window.omiDesktop={connect:cb=>cb('fixture'),read:async()=>saved,save:async p=>saved=p,launch:async()=>null};
 window.fetch=async(path,init)=>{
@@ -54,11 +54,11 @@ with tempfile.TemporaryDirectory() as d:
     for width in (420, 1180):
         wrapper = Path(d)/'index.html'
         wrapper.write_text(f"""<body><script>
-          onmessage=e=>{{if(e.data==='ok-{width}')document.body.dataset.pass='ok'}};
+          onmessage=e=>{{if(e.data.startsWith('error'))document.body.dataset.result=e.data;if(e.data==='ok-{width}')document.body.dataset.pass='ok'}};
           </script><iframe width="{width}" height="720" src="renderer.html"></iframe>""")
         result = subprocess.run([sys.argv[1], '--headless', '--disable-background-networking',
             '--no-first-run', '--no-default-browser-check', '--disable-sync', '--user-data-dir='+d+'/profile',
             '--window-size='+str(width)+',780','--virtual-time-budget=1600', '--dump-dom',wrapper.as_uri()],
             capture_output=True,text=True,timeout=25)
-        assert result.returncode==0 and '<body data-pass="ok"' in result.stdout, result.stderr[-600:]
+        assert result.returncode==0 and '<body data-pass="ok"' in result.stdout, result.stdout[-400:]
         print('Windows renderer smoke passed',width)

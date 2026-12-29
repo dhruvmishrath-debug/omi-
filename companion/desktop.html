@@ -44,29 +44,70 @@ aside summary{font-size:13px;margin-bottom:5px}
 header button{background:transparent;border-color:transparent}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-height:590px){#landscape{height:90px}#home h1{font-size:21px;margin:6px}#composer{margin-top:5px;padding:8px}}
+
+#worktabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:0 0 10px;margin-bottom:14px}
+#worktabs button,#suggestions button{font-size:13px;background:transparent;border:1px solid transparent;color:var(--muted)}
+#worktabs button:hover,#suggestions button:hover{background:var(--panel);color:var(--ink)}
+#worktabs button[aria-pressed=true]{background:var(--panel);color:var(--ink);font-weight:600}
+#suggestions{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin-top:16px}
+#suggestions button{border-color:var(--line);border-radius:30px}
+#activityLog{max-height:40vh;overflow:auto;overflow-wrap:anywhere}
+#activityLog li{margin-bottom:12px}
+@media(max-height:630px){#suggestions{display:none}#worktabs{margin-bottom:4px;padding:0}}
+
+:root[data-theme=Dark]{--paper:#1c1c1f;--panel:#141416;--line:#343438;--ink:#f9f8fa;--muted:#bebdc4}
+aside{padding:14px 12px}
+aside .row,#new{display:flex;align-items:center;gap:11px;text-align:left;background:transparent;border:0;color:var(--ink);margin:0 0 4px;font-weight:500}
+#new,aside .row:hover,#worktabs button:hover{background:color-mix(in srgb,#dd9857 14%,var(--panel))}
+aside img,#worktabs img{width:17px;height:17px;object-fit:contain;vertical-align:middle}
+#worktabs img{margin-right:7px}
+:root:not([data-theme=Dark],[data-theme=Black],[data-theme=Night]) :is(aside,#worktabs) img{filter:brightness(.25)}
+#worktabs{padding:6px 12px;border-bottom:1px solid var(--line);margin:0 -4% 12px}
+#worktabs button[aria-pressed=true]{background:color-mix(in srgb,#dd9857 16%,var(--paper))}
+section{padding-top:0}
+#home{margin:auto auto 0;flex-shrink:1}
+#composer{margin:26px auto auto;background:color-mix(in srgb,var(--ink) 4%,var(--paper))}
+#composer textarea{background:transparent}
+#send{background:var(--ink);color:var(--paper)}
+#messages:not([hidden])+#composer{margin:14px auto 0}
+#landscape{height:clamp(110px,20vh,180px);border-radius:14px}
+#gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:10px;margin:12px 0}
+#gallery img{width:100%;height:90px;object-fit:contain;display:block}
+#gallery button{padding:7px;font-size:13px}
+#gallery [aria-pressed=true]{border:2px solid var(--accent);background:var(--panel)}
+#options{width:min(700px,92vw)}
+#filesList{overflow-wrap:anywhere;max-height:45vh;overflow:auto}
+@media(max-width:800px){#worktabs button{padding:6px;font-size:12px}#worktabs img{display:none}#suggestions{display:none}}
 </style></head>
 <body>
 <header><span class="brand"><img src="/omi-loop.png" alt="">Omi</span><button id="toggle" aria-label="Toggle sidebar">☰</button>
 <span id="status" role="status">Waiting for connection…</span><button id="refresh">Refresh</button><button id="mini" hidden>Mini</button><button id="settings">Settings</button></header>
 <form id="pair"><h2>Connect to your local host</h2><input id="pairKey" type="password" required placeholder="Pairing key" aria-label="Pairing key"><button class="accent">Connect</button></form>
 <main id="layout" hidden>
-<aside><button id="new" class="accent">＋ New chat</button>
+<aside><button id="new"><img alt="" src="/icons/new_chat.png">New chat</button>
+<button class="row" id="searchTab"><img alt="" src="/icons/search.png">Search</button>
+<button class="row" id="workspaceTab"><img alt="" src="/icons/folder.png">Workspace</button>
+<button class="row" id="historyTab"><img alt="" src="/icons/history.png">History</button>
+<button class="row" id="modelTab"><img alt="" src="/icons/settings.png">Models</button>
 <input type="search" id="query" placeholder="Search chats   Ctrl K" aria-label="Search chats">
 <select id="filter" aria-label="Filter by folder"></select>
 <form id="create" class="bar"><input id="folderName" placeholder="New folder" maxlength="60" aria-label="Folder name" required><button aria-label="Create folder">＋</button></form>
 <nav id="chats"></nav></aside>
-<section><div class="bar"><h2 id="title">New chat</h2><select id="move" aria-label="Save chat in folder"></select></div>
-<div id="home"><div id="landscape"><img id="pet" src="/omi-mascot.png" alt=""></div><h1>What are we working on?</h1></div>
+<section><div id="worktabs" role="group" aria-label="Workspace"><button id="chatTab" aria-pressed="true"><img alt="" src="/icons/chat.png">Chat</button><button id="activityTab"><img alt="" src="/icons/activity.png">Activity</button><button id="filesTab"><img alt="" src="/icons/files.png">Files</button><button id="browserTab"><img alt="" src="/icons/browser.png">Browser</button></div><div class="bar"><h2 id="title">New chat</h2><select id="move" aria-label="Save chat in folder"></select></div>
+<div id="home"><div id="landscape"><img id="pet" src="/omi-mascot.png" alt=""></div><h1>What are we working on?</h1><div id="suggestions"><button>Plan a task</button><button>Write</button><button>Explore code</button></div></div>
 <div id="messages" aria-live="polite" hidden></div>
 <form id="composer"><textarea id="prompt" aria-label="Message" placeholder="Ask Omi anything…" maxlength="5000" required></textarea>
 <footer><select id="mode" aria-label="Task mode"><option>Ask</option><option>Plan</option><option>Code</option></select>
 <small id="model"></small><button id="stop" type="button" hidden>Stop</button><button id="send" class="accent">Send ↑</button></footer></form></section>
 </main>
+<dialog id="activityPanel"><h2>Activity this session</h2><ol id="activityLog"></ol><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="filesPanel"><h2>Workspace files</h2><input id="fileSearch" placeholder="Filter by name" aria-label="Filter by name"><ul id="filesList"></ul><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="browserPanel"><h2>Open in your browser</h2><p>Review the destination before opening it.</p><div id="links"></div><form method="dialog"><button>Close</button></form></dialog>
 <dialog id="options"><h2>Appearance</h2>
 <label>Theme<select id="theme"><option>System</option><option>Light</option><option>Dark</option><option>Night</option><option>Pink</option><option>Olive</option><option>Black</option><option>White</option></select></label>
 <label>Layout<select id="view"><option>Classic</option><option>Studio</option><option>Focus</option><option>Journal</option><option>Console</option><option>Lounge</option></select></label>
 <label>Home companion<select id="avatar"><option>Omi</option><option>Khushi</option><option value="mitsuri">Blossom</option><option value="itachi">Cinder</option><option value="madara">Onyx</option><option value="naruto">Sunny</option><option value="jinwoo">Dusk</option><option value="nezuko">Peony</option><option value="hinata">Iris</option><option value="yor">Velvet</option><option value="anya">Pip</option><option value="lightning">Dash</option><option value="gojo">Gojo</option></select></label>
-<h2>Local models</h2><p>Choose an installed Ollama model for this session. No downloads.</p>
+<div id="gallery"></div><h2>Local models</h2><p>Choose an installed Ollama model for this session. No downloads.</p>
 <button id="list">Check Ollama</button><select hidden id="models" aria-label="Installed model"></select>
 <p role="status" id="notice"></p><p>Ctrl N · New chat<br>Ctrl K · Search<br>Enter · Send<br>Shift Enter · New line</p><button id="done" class="accent">Done</button></dialog>
 <script>
@@ -81,7 +122,48 @@ const folders=()=>prefs.folders||[];
 function save(){
   if(desktop&&writable)desktop.save(prefs).catch(()=>statusText('Could not save preferences.'));
 }
+const prompts=['Make a step-by-step plan for ','Help me write ','Explain how this code works: ']
+document.querySelectorAll('#suggestions button').forEach((button,i)=>button.onclick=()=>{
+ const input=$('prompt');if(!input.value)input.value=prompts[i];input.focus()
+})
+$('chatTab').onclick=()=>$('prompt').focus()
+$('modelTab').onclick=()=>{$('options').showModal();$('list').focus()}
+for(const [tab,target] of [['workspaceTab','filter'],['searchTab','query']]){
+ $(tab).onclick=()=>{document.body.classList.remove('fold');$(target).focus()}
+}
+$('activityTab').onclick=()=>$('activityPanel').showModal()
+function recordActivity(message){
+ const row=document.createElement('li')
+ row.textContent=new Date().toLocaleTimeString()+' · '+message
+ const log=$('activityLog');log.prepend(row);if(log.children.length>50)log.lastChild.remove()
+}
+recordActivity('Workspace opened')
+$('historyTab').onclick=()=>{$('query').value='';$('filter').value='';$('filter').onchange();$('chats').scrollIntoView({block:'nearest'})}
+$('filesTab').onclick=async()=>{
+ const list=$('filesList');list.textContent='Loading…';$('fileSearch').value='';$('filesPanel').showModal()
+ try{
+ const names=await desktop.files()
+ list.textContent=names===null?'Choose a workspace at startup to see files.':names.length?'':'This folder is empty.'
+ for(const name of names||[]){const li=document.createElement('li');li.textContent=name;list.append(li)}
+ }catch{list.textContent='Cannot read the workspace.'}
+}
+$('fileSearch').oninput=()=>{for(const li of $('filesList').children)li.hidden=!li.textContent.toLowerCase().includes($('fileSearch').value.toLowerCase())}
+$('browserTab').onclick=()=>$('browserPanel').showModal()
+for(const name of ['YouTube','Gmail','GitHub','WhatsApp']){
+ const button=document.createElement('button');button.textContent=name
+ button.onclick=async()=>{try{const result=await desktop.launch('open '+name);recordActivity(result);statusText(result);$('browserPanel').close()}catch{statusText('Could not open your browser')}}
+ $('links').append(button)
+}
+if(!desktop){$('browserTab').hidden=true;$('filesTab').hidden=true}
+const avatarSource=value=>value==='Khushi'?'/khushi.png':!value||value==='Omi'?'/omi-mascot.png':'/pet/'+encodeURIComponent(value)
+for(const option of $('avatar').options){
+ const b=document.createElement('button'),img=document.createElement('img')
+ img.alt='';img.loading='lazy';img.src=avatarSource(option.value);b.append(img,option.text);b.dataset.pet=option.value
+ b.onclick=()=>{$('avatar').value=option.value;$('avatar').onchange()}
+ $('gallery').append(b)
+}
 function appearance(){
+ for(const b of $('gallery').children)b.setAttribute('aria-pressed',String(b.dataset.pet===(prefs.avatar||'Omi')))
   document.documentElement.dataset.theme=prefs.theme==='System'||!prefs.theme?(dark.matches?'Dark':'Light'):prefs.theme;
   document.body.dataset.view=prefs.view||'Classic';
   $('pet').src=prefs.avatar==='Khushi'?'/khushi.png':!prefs.avatar||prefs.avatar==='Omi'?'/omi-mascot.png':'/pet/'+encodeURIComponent(prefs.avatar);
@@ -200,12 +282,12 @@ $('composer').onsubmit=async event=>{
   const prompt=$('prompt').value.trim(),mode=$('mode').value,source=title,folder=$('move').value;
   if(!prompt||active||!connected)return;
   if(mode==='Code'&&!confirm('Allow Omi to edit files in the selected workspace for this request?'))return;
-  active=crypto.randomUUID();$('send').disabled=true;statusText('Working…');
+  active=crypto.randomUUID();$('send').disabled=true;statusText('Working…');recordActivity(mode+' started');
   const original=$('prompt').value;
   let accepted=false;
   try{
     const launched=desktop&&mode==='Ask'?await desktop.launch(prompt):null;
-    if(launched){statusText(launched);if(launched!=='Cancelled'&&title===source&&$('prompt').value===original)$('prompt').value='';return;}
+    if(launched){recordActivity(launched);statusText(launched);if(launched!=='Cancelled'&&title===source&&$('prompt').value===original)$('prompt').value='';return;}
     $('stop').hidden=false;
     const reply=await request('/api/chat',{title:source,prompt,mode,requestID:active,origin:'computer'});
     accepted=true;
@@ -217,8 +299,8 @@ $('composer').onsubmit=async event=>{
     if(same)$('prompt').value='';
     data=await request('/api/history');
     if(same)select(reply.title);else sidebar();
-    statusText('Reply received');
-  }catch(error){statusText(accepted?'Saved. Refresh to load the reply.':error.message);}
+    statusText('Reply received');recordActivity(mode+' reply received');
+  }catch(error){recordActivity(accepted?'Refresh needed':'Request interrupted');statusText(accepted?'Saved. Refresh to load the reply.':error.message);}
   finally{active=null;$('stop').hidden=true;$('send').disabled=false;}
 };
 document.onkeydown=e=>{
