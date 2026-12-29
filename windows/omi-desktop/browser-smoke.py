@@ -43,7 +43,7 @@ setTimeout(async()=>{
     expect(saved.theme===theme.value,'theme');
   }
   expect($('avatar').length===13,'pets');
-  expect(document.body.scrollWidth<=innerWidth,'width');
+  expect(document.body.scrollWidth<=innerWidth,'width '+[...document.querySelectorAll('*')].filter(x=>x.getBoundingClientRect().right>innerWidth).map(x=>x.id||x.tagName));
   parent.postMessage('ok-'+innerWidth,'*');
 },100);
 </script>
