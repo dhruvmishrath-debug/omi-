@@ -53,3 +53,16 @@ test('only an explicitly configured HTTPS domain can join the production site',a
     assert.equal(res.code,403);
   }finally{delete process.env.OMI_SITE_ORIGIN;}
 });
+
+test('UTC reset, stale writes and corrupt storage',async()=>{
+ const quota=(await import('../docs/lib/quota.cjs')).default;
+ let value;
+ const store={get:async()=>value&&{stream:value,blob:{etag:'a'}},put:async(_,data)=>{value=data}};
+ const day='2026-12-30',next='2026-12-31';
+ assert.equal((await quota(store,'test',day,'reserve')).remaining,5);
+ assert.equal((await quota(store,'test',next)).remaining,6);
+ await quota(store,'test',next,'reserve');
+ await assert.rejects(quota(store,'test',day,'reserve'));
+ value='{}';
+ await assert.rejects(quota(store,'test',next,'reserve'));
+});
