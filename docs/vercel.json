@@ -1,7 +1,7 @@
 {
   "framework": null,
-  "buildCommand": "echo Prebuilt static pages",
-  "installCommand": "echo Static site - skipping dependency install",
+  "buildCommand": "node quota-check.cjs",
+  "installCommand": "npm install --ignore-scripts --no-audit --no-fund --omit=dev",
   "headers": [
     {
       "source": "/(.*)",

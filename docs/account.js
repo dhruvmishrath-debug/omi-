@@ -54,7 +54,7 @@ async function openAccess(platform=''){
    show(platform?'Sign in for '+platforms[platform]:'Sign in to Omi',warning+'Google sign-in is unavailable on this preview. No download has started.','Try again',()=>openAccess(platform));return
   }
   if(logged&&platform){await download();return}
-  if(logged){show('Sign out of Omi?','New downloads will require sign-in.','Sign out',async()=>{try{await api('logout');update(false);modal.close()}catch{retry()}});return}
+  if(logged){show('Sign out of Omi?','New downloads will require sign-in.','Sign out',async()=>{try{await api('logout');update(false);window.dispatchEvent(new Event('omi-logout'));modal.close()}catch{retry()}});return}
   const {to}=await api('login?platform='+platform+'&back='+location.pathname.slice(1))
   if(new URL(to).origin!=='https://accounts.google.com')throw Error('Unexpected provider')
   location.assign(to)

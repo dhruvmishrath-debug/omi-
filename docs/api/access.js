@@ -105,7 +105,7 @@ module.exports=async(req,res)=>{
     cipher.setAAD(Buffer.from(id))
     photo=Buffer.concat([iv,cipher.update(profile.picture,'utf8'),cipher.final(),cipher.getAuthTag()]).toString('base64url')
    }
-   seal('session',{id,photo},3600)
+   seal('session',{id,photo,quota:sign('account',profile.sub)},3600)
    seal('continue',{id,platform:flow.platform},90)
    return go(back+(flow.platform?'?login=complete':''))
   }catch{return retry()}
