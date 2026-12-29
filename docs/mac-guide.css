@@ -7,3 +7,10 @@
 #first-open aside{padding:18px 24px;border-radius:20px;background:#9264ed14;margin-top:24px}
 #first-open a{text-decoration:underline}
 @media(max-width:720px){#first-open article{grid-template-columns:1fr;gap:14px}}
+#first-open aside{font-size:1rem;color:#211831;background:#f2edf9;gap:12px}
+#first-open aside h3{color:inherit;margin:0;letter-spacing:-.02em}
+#first-open aside p{color:#453950;margin:0}
+#first-open aside a{color:#58299c;font-weight:600;text-underline-offset:3px;align-self:flex-start}
+[data-sky="night"] #first-open aside{color:#faf7ff;background:#292334}
+[data-sky="night"] #first-open aside p{color:#ded6ed}
+[data-sky="night"] #first-open aside a{color:#d6baff}
