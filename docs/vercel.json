@@ -193,6 +193,10 @@
   ],
   "rewrites": [
     {
+      "source": "/api/avatar",
+      "destination": "/api/access?op=avatar"
+    },
+    {
       "source": "/google/callback/",
       "destination": "/api/access?op=callback"
     },

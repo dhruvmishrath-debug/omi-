@@ -23,7 +23,18 @@ function show(label,body,button,fn){
  action.hidden=!button;action.textContent=button||'';action.onclick=fn
  if(!modal.open)modal.showModal()
 }
-function update(value){logged=value;account.textContent=logged?'Sign out':'Sign in with Google'}
+function update(value){
+ logged=value
+ account.removeAttribute('aria-busy')
+ account.setAttribute('aria-label',logged?'Account · Sign out':'Sign in with Google')
+ if(!logged){account.textContent='Sign in with Google';return}
+ if(account.querySelector('img'))return
+ const img=document.createElement('img')
+ img.alt='';img.width=32;img.height=32;img.referrerPolicy='no-referrer'
+ img.onerror=()=>{img.remove();account.textContent='My account'}
+ img.src='/api/avatar'
+ account.replaceChildren(img,'Account')
+}
 function retry(){show('Sign-in interrupted','Your choice is saved for this page. No file was downloaded.','Try again',()=>openAccess(current))}
 async function download(){
  const platform=current
@@ -53,14 +64,17 @@ account.onclick=()=>openAccess()
 document.querySelectorAll('[data-get]').forEach(b=>b.onclick=e=>{e.preventDefault();if(!modal.open)openAccess(b.dataset.get)})
 $('dismiss').onclick=()=>modal.close()
 window.addEventListener('pageshow',async event=>{
- if(event.persisted){modal.close();action.disabled=false}
+ history.replaceState({view:crypto.randomUUID()},'')
+ if(event.persisted){modal.close();action.disabled=false;account.replaceChildren();account.setAttribute('aria-busy','true')}
  const q=new URLSearchParams(location.search),result=q.get('login')
  if(result==='complete'||result==='retry'){
    q.delete('login');const platform=q.get('platform');q.delete('platform')
-   history.replaceState(null,'',location.pathname+(q.size?'?'+q:'')+location.hash)
+   history.replaceState(history.state,'',location.pathname+(q.size?'?'+q:'')+location.hash)
    if(result==='retry'){current=Object.hasOwn(platforms,platform)?platform:'';retry();return}
    try{const {platform}=await api('continue');if(platform){await openAccess(platform);return}}catch{retry();return}
  }
  try{update((await api('session',false)).logged)}catch{update(false)}
 })
 })()
+
+window.addEventListener('pagehide',()=>{const b=document.getElementById('account');b.replaceChildren();b.setAttribute('aria-busy','true')})

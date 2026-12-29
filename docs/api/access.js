@@ -30,7 +30,7 @@ module.exports=async(req,res)=>{
  const enabled=Boolean(client&&secret&&process.env.VERCEL_ENV==='production')
  const q=req.query||{},op=q.op
  if(req.headers.host!==new URL(origin).host)return end(403)
- if(req.method!==(['session','callback'].includes(op)?'GET':'POST'))return end(405)
+ if(req.method!==(['session','callback','avatar'].includes(op)?'GET':'POST'))return end(405)
  if(req.method==='POST'&&req.headers.origin!==origin)return end(403)
  const now=Date.now()
  const key=req.headers['x-real-ip']||req.socket.remoteAddress
@@ -56,6 +56,14 @@ module.exports=async(req,res)=>{
    if(o.exp>now)return o
   }catch{}
  }
+ function photoKey(){return crypto.createHmac('sha256',secret).update('omi-avatar-v1').digest()}
+ function validPhoto(value){
+  if(typeof value!=='string'||value.length>900)return false
+  try{
+   const u=new URL(value)
+   return u.protocol==='https:'&&/^lh[0-9]+[.]googleusercontent[.]com$/.test(u.hostname)&&!u.port&&!u.username&&!u.password
+  }catch{return false}
+ }
  const session=enabled&&read('session')
  if(op==='session')return end(200,{enabled,logged:!!session,available:{
   mac:fs.existsSync('packages/Omi-macOS-arm64-preview.dmg'),
@@ -69,7 +77,7 @@ module.exports=async(req,res)=>{
   const back=['home','mac','windows','android','downloads','compare','guide','recipes'].includes(q.back)?q.back:'home'
   const state=rand(),verifier=rand()
   seal('flow',{platform,back,state,verifier},600)
-  const params=new URLSearchParams({client_id:client,redirect_uri:redirect,response_type:'code',scope:'openid',prompt:'select_account',state,code_challenge_method:'S256',code_challenge:crypto.createHash('sha256').update(verifier).digest('base64url')})
+  const params=new URLSearchParams({client_id:client,redirect_uri:redirect,response_type:'code',scope:'openid profile',prompt:'select_account',state,code_challenge_method:'S256',code_challenge:crypto.createHash('sha256').update(verifier).digest('base64url')})
   return end(200,{to:'https://accounts.google.com/o/oauth2/v2/auth?'+params})
  }
  if(op==='callback'){
@@ -86,14 +94,42 @@ module.exports=async(req,res)=>{
    const {access_token}=await token.json()
    if(!access_token)return retry()
    const info=await fetch('https://openidconnect.googleapis.com/v1/userinfo',{headers:{Authorization:'Bearer '+access_token},redirect:'error',signal:AbortSignal.timeout(9000)})
-   if(!info.ok||!(await info.json()).sub)return retry()
+   if(!info.ok)return retry()
+   const profile=await info.json()
+   if(!profile.sub)return retry()
    const id=rand()
-   seal('session',{id},3600)
+   let photo=''
+   if(validPhoto(profile.picture)){
+    const iv=crypto.randomBytes(12)
+    const cipher=crypto.createCipheriv('aes-256-gcm',photoKey(),iv)
+    cipher.setAAD(Buffer.from(id))
+    photo=Buffer.concat([iv,cipher.update(profile.picture,'utf8'),cipher.final(),cipher.getAuthTag()]).toString('base64url')
+   }
+   seal('session',{id,photo},3600)
    seal('continue',{id,platform:flow.platform},90)
    return go(back+(flow.platform?'?login=complete':''))
   }catch{return retry()}
  }
  if(!session)return end(401)
+ if(op==='avatar'){
+  if(!session.photo)return end(404)
+  try{
+   const raw=Buffer.from(session.photo,'base64url')
+   const dec=crypto.createDecipheriv('aes-256-gcm',photoKey(),raw.subarray(0,12))
+   dec.setAAD(Buffer.from(session.id))
+   dec.setAuthTag(raw.subarray(-16))
+   const url=Buffer.concat([dec.update(raw.subarray(12,-16)),dec.final()]).toString()
+   if(!validPhoto(url))return end(404)
+   const image=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(4500)})
+   const type=image.headers.get('content-type')?.split(';')[0]
+   if(!image.ok||!['image/png','image/jpeg','image/webp'].includes(type))return end(404)
+   const chunks=[];let size=0
+   for await(const bytes of image.body){size+=bytes.length;if(size>524288)return end(404);chunks.push(bytes)}
+   res.setHeader('Content-Type',type)
+   res.setHeader('Cross-Origin-Resource-Policy','same-origin')
+   return res.end(Buffer.concat(chunks))
+  }catch{return end(404)}
+ }
  if(op==='continue'){
   const data=read('continue')
   set('continue','',0)

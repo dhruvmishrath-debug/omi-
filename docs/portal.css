@@ -75,3 +75,18 @@ footer{padding-right:64px}
 #windows-shots h2{margin:48px 0 22px}
 @media(max-width:1100px) and (min-width:961px){nav{gap:12px}#account{font-size:13px;padding:8px}}
 @media(max-width:600px){#account{white-space:normal;font-size:12px;line-height:1.2;max-width:100px}header .brand{gap:3px}}
+html{scrollbar-gutter:stable}
+header nav a{transform:none!important}
+header nav a[aria-current]{font-weight:inherit}
+header #account{width:172px;height:46px;display:flex;align-items:center;justify-content:center;gap:9px;padding:4px 9px;overflow:hidden}
+#account img{border-radius:50%;object-fit:cover}
+#account[aria-busy=true]{color:transparent;background:#9986aa13}
+footer.directory{background:#15131b;color:#ccc7d6;margin:50px 0 24px;display:grid;grid-template-columns:1.35fr repeat(3,1fr);gap:32px;padding:50px 5%;border:0;border-radius:26px;align-items:start;text-align:left}
+.directory>div{display:grid;gap:16px;justify-items:start}
+.directory .brand,.directory strong{color:#fff;font-size:16px;margin-bottom:8px}
+.directory .brand{font-size:25px;letter-spacing:-1px}
+.directory span{color:#bcb5cb;font-size:13px}
+.directory a:hover,.directory button:hover{color:white;text-decoration:underline;text-underline-offset:4px}
+@media(max-width:960px){footer.directory{grid-template-columns:1fr 1fr;gap:32px 16px;padding:34px 6%;font-size:14px}}
+@media(max-width:600px){header #account{width:100px;font-size:12px}header #account img{width:24px;height:24px}.headerActions{gap:4px}}
+@media(max-width:355px){.brand{font-size:0}footer.directory{grid-template-columns:1fr}}
