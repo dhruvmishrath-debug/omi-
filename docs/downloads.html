@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Downloads | Omi</title><link rel="canonical" href="https://omi-workspace-delta.vercel.app/downloads"><meta property="og:url" content="https://omi-workspace-delta.vercel.app/downloads"><meta name="description" content="Meet Omi for Mac, Windows and Android. Try the workspace and find your installer.">
+<script src="theme.js"></script><script src="account.js" defer></script><link rel="icon" href="omi-loop.png"><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><a class="brand" href="/home"><img src="omi-loop.png" width="40" height="40" alt="">Omi</a><nav id="links"><a href="/home">Home</a><a href="/mac">Mac</a><a href="/windows">Windows</a><a href="/android">Android</a><a href="/downloads" aria-current="page">Downloads</a><a href="/guide">Guide</a></nav><div class="headerActions"><button id="sky" type="button" role="switch" aria-label="Night mode" aria-checked="false">
+<svg viewBox="0 0 68 34" aria-hidden="true">
+<g class="stars" fill="#fff6dc"><path d="M14 7q0 5 4 5-4 0-4 5 0-5-4-5 4 0 4-5M27 16q0 5 4 5-4 0-4 5 0-5-4-5 4 0 4-5"/><circle cx="26" cy="8" r="1"/><circle cx="9" cy="22" r="1.1"/><circle cx="18" cy="25" r=".8"/></g>
+<g class="clouds" fill="white"><path d="M32 28q-1-6 5-6 4-9 11-2 6-1 6 8Z"/><path opacity=".7" d="M45 12q0-4 4-4 3-6 8-1 4 0 4 5Z"/></g>
+<g class="orb"><circle cx="17" cy="17" r="12.2" fill="#fff5da"/>
+<g class="sun" stroke="#bd6500" stroke-linecap="round" stroke-width="1.6"><circle cx="17" cy="17" r="4.5" fill="#ffc03d"/><path d="M17 8v1.7M17 24.3V26M8 17h1.7m14.6 0H26M10.6 10.6l1.2 1.2m10.4 10.4 1.2 1.2m0-12.8-1.2 1.2M11.8 22.2l-1.2 1.2"/></g>
+<path class="moon" fill="#554193" d="M20 9a8 8 0 1 0 5 12A8.5 8.5 0 0 1 20 9"/></g></svg></button><button id="account" aria-busy="true">Sign in with Google</button><button id="menuToggle" aria-label="Menu" aria-controls="links" aria-expanded="false">☰</button></div></header>
+<main><section class="lead"><div class="eyebrow">GET THE APP</div><h1>Download <em>Omi</em></h1><p>Choose the installer for the device you’re using. Install the desktop app first if you plan to connect a phone.</p></section><div class="heading"><h2>Choose your device</h2><span id="status" role="status">Desktop previews</span></div>
+<section id="devices" aria-label="Installers">
+<article><div class="badge mac"><svg viewBox="0 0 24 24"><path d="M17 12c0-2 1-3 3-4-1-2-3-3-5-3l-3 1-3-1C4 5 2 10 4 16c1 3 3 6 5 6l3-1 3 1c2 0 4-3 5-6-2-1-3-2-3-4M16 0c-3 0-5 3-5 5 3 0 5-2 5-5"/></svg></div>
+<h3>Mac</h3><small>Apple silicon · macOS 14+ · DMG</small><p>Work with voice, Mini pets, chat folders and permission-based desktop actions.</p><a class="more" href="/mac">Explore features ↗</a><div class="installer" id="mac"><strong>Mac preview</strong><small>Ad hoc signed, without Apple notarisation. macOS may block launch.</small><button class="primary" data-get="mac">Download for Mac ↓</button></div></article>
+<article><div class="badge win"><svg viewBox="0 0 24 24"><path d="M1 1h10v10H1zm12 0h10v10H13zM1 13h10v10H1zm12 0h10v10H13z"/></svg></div>
+<h3>Windows</h3><small>Windows 10 / 11 · x64 · EXE</small><p>Chat locally with Ollama, plan projects and work in a folder you choose. Python required.</p><a class="more" href="/windows">Explore features ↗</a><div class="installer" id="win"><strong>Windows 1.1 · x64 preview</strong><small>Unsigned preview. Windows may block setup. Requires Python and Ollama.</small><button class="primary" data-get="windows">Download for Windows ↓</button></div></article>
+<article><div class="badge android"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M1 18a11 11 0 0 1 5-9L4 5l1-1 2.5 4a12 12 0 0 1 9 0L19 4l1 1-2 4a11 11 0 0 1 5 9zm5-5a1 1 0 1 0 2 0 1 1 0 0 0-2 0m10 0a1 1 0 1 0 2 0 1 1 0 0 0-2 0"/></svg></div>
+<h3>Android</h3><small>Phone companion · APK</small><p>Connect to an explicitly paired computer for conversations and requests. Requires a running host.</p><a class="more" href="/android">Explore features ↗</a><div class="installer" id="android"><strong>Coming soon</strong><small>Release signing and Google login testing are still required.</small><span aria-disabled="true">Android APK unavailable</span></div></article>
+</section>
+<section id="setup"><h2>Getting started</h2><ol>
+<li><b>Install on your computer</b><p>On Mac, drag Omi into Applications. On Windows, run the setup wizard. Check the publisher before installing.</p></li>
+<li><b>Connect a model</b><p>On Mac, open Settings → Models. Windows needs Python 3.10+, Ollama and a local model. Cloud APIs may charge separately.</p></li>
+<li><b>Pair your phone if you like</b><p>Install the Android companion and follow the <a href="/android">pairing guide</a>. Only approve devices you own.</p></li>
+</ol></section>
+<section id="questions"><h2>Common questions</h2>
+<details><summary>Why is a download unavailable?</summary><p>You need to sign in for a free desktop preview. Your operating system may block these builds. Android needs release signing and a Google login test before download.</p></details>
+<details><summary>Are the apps identical?</summary><p>Mac has the full native Mini and voice controls. Windows uses a separate desktop shell. Android connects to a computer. An APK cannot be installed on an iPhone.</p></details>
+<details><summary>Is Omi free?</summary><p>Downloading Omi is free. No card or subscription is required. Local inference uses your hardware. External providers can require an account and charge for usage.</p></details>
+</section></main>
+<section class="creator" id="creator"><div><h2>Who made this?</h2><p>Made by <b>Dhruv Mishra</b></p></div><a class="primary" href="https://github.com/dhruvmishrath-debug/omi-" target="_blank" rel="noopener noreferrer">View Omi on GitHub ↗</a></section>
+<footer class="directory"><div><a class="brand" href="/home"><img width="40" height="40" loading="lazy" src="omi-loop.png" alt="">Omi</a><span>Made by Dhruv Mishra</span></div>
+<div><strong>Get Omi</strong><a href="/mac">Mac</a><a href="/windows">Windows</a><a href="/android">Android</a><a href="/downloads">Downloads</a></div>
+<div><strong>Explore</strong><a href="/compare">Compare</a><a href="/recipes">Prompts</a><a href="/home#demo">Try the workspace</a><button id="showMini">Show Khushi</button></div>
+<div><strong>Help &amp; privacy</strong><a href="/guide#setup">Getting started</a><a href="/guide#questions">Common questions</a><a href="/guide#privacy">Privacy</a><a href="https://github.com/dhruvmishrath-debug/omi-" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></footer>
+<dialog id="access" aria-labelledby="accessTitle" aria-describedby="detail"><img width="44" height="44" src="omi-loop.png" alt=""><h2 id="accessTitle"></h2><p id="detail"></p><button id="action"></button><button id="dismiss">Cancel</button></dialog>
+<button id="mini" aria-label="Khushi Mini. Click for controls or drag to move." aria-expanded="false" title="Drag me or click for options"></button>
+<div class="menu" id="petMenu" hidden><strong>Khushi Mini</strong><button id="tryChat">Try a chat</button><a href="/downloads">Get Omi</a><button id="pause">Pause motion</button><button id="hide">Hide Mini</button></div>
+<script src="site.js"></script></body></html>

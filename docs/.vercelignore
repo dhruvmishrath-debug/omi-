@@ -1,0 +1,6 @@
+local-preview/
+packages/Windows*
+README.md
+.env*
+*.map
+*.bak

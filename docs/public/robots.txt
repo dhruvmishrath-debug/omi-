@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /api/
+Disallow: /google/
+Sitemap: https://omi-workspace-delta.vercel.app/sitemap.xml

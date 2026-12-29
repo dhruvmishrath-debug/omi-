@@ -18,7 +18,9 @@ async function account(action: Action): Promise<Profile | null> {
     return null;
   }
   if (action === 'restore' && !GoogleSignin.hasPreviousSignIn()) return null;
-  if (action === 'in') await GoogleSignin.hasPlayServices({showPlayServicesUpdateDialog: true});
+  if (action === 'in' && await GoogleSignin.hasPlayServices({showPlayServicesUpdateDialog: true}) === false) {
+    throw Object.assign(new Error('Play services unavailable'), {code:'PLAY_SERVICES_NOT_AVAILABLE'});
+  }
   const result = action === 'in' ? await GoogleSignin.signIn() : await GoogleSignin.signInSilently();
   if (result.type !== 'success') return null;
   const {id, email, name, photo} = result.data.user;
@@ -40,7 +42,10 @@ export function useGoogleAccount() {
     } catch (e) {
       const code = (e as {code?: string})?.code;
       setError(code === 'google_login' && e instanceof Error ? e.message :
-        String(code) === '10' ? 'Check the Android package and signing SHA-1 in Google Cloud.' :
+        String(code) === '10' || code === 'DEVELOPER_ERROR' || /DEVELOPER_ERROR/.test(String(e)) ?
+          'Google cannot verify this build. The publisher must register the Android package and the signing certificate SHA-1 in Google Cloud.' :
+        code === 'PLAY_SERVICES_NOT_AVAILABLE' ? 'Update or enable Google Play services, then retry sign-in.' :
+        String(code) === '7' ? 'Google sign-in is offline. Check your network and retry.' :
         action === 'out' ? 'Could not sign out. Try again.' : 'Google sign-in failed. Check your connection and try again.');
     } finally {
       active.current = false;
