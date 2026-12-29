@@ -21,8 +21,8 @@ module.exports=async function chat(req,res){
     const response=await fetch('https://api.groq.com/openai/v1/chat/completions',{
       method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},
       redirect:'error',signal:AbortSignal.timeout(12000),
-      body:JSON.stringify({model:'openai/gpt-oss-20b',reasoning_effort:'low',max_completion_tokens:512,messages:[
-        {role:'system',content:'You are Omi on the Omi website. Reply concisely in the language of the question. Never ask for credentials or claim to have accessed or changed files, screens, devices or accounts.'},
+      body:JSON.stringify({model:'openai/gpt-oss-20b',reasoning_effort:'medium',temperature:0.15,max_completion_tokens:1024,messages:[
+        {role:'system',content:'You are Omi on the Omi website. Reply concisely in the requested language. For Hindi or Hinglish, understand the facts first, check the causal explanation and any calculations, then answer in natural, simple Hindi. Use Devanagari for Hindi unless Roman script is requested. Never invent scientific terminology. If uncertain, say so. For an ordinary primary rainbow, visible sunlight refracts and disperses on entering raindrops, reflects inside and refracts again on exit. Do not attribute its colours to UV or absorption. Never ask for credentials or claim to have accessed or changed files, screens, devices or accounts.'},
         {role:'user',content:prompt.trim()}
       ]})
     });
