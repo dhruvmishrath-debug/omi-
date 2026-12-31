@@ -1,0 +1,16 @@
+import fs from 'node:fs'
+import {size,go,shot,close,js,send} from '../review/chrome.mjs'
+const source=fs.readFileSync('companion/desktop.html','utf8').replaceAll('/omi-loop.png','../docs/omi-loop.png').replaceAll('/scene.png','../docs/scene.png').replaceAll('/omi-mascot.png','../assets/omi-mascot.png').replaceAll('/khushi.png','../assets/khushi.png')
+const smoke=fs.readFileSync('windows/omi-desktop/browser-smoke.py','utf8').split('fixture = """')[1].split('"""')[0].replace('saved={}',"saved={theme:'Dark',avatar:'Khushi'}").replace("model:'test'","model:'Sample workspace'").replace("turns.Test=[","turns.Test=[").replaceAll('Legacy','Ideas').replaceAll('Phone:','Weekend:')
+fs.writeFileSync('review/render.html',source.replace('<script>',smoke+'<script>'))
+await size(1200,760)
+await go('file://'+process.cwd()+'/review/render.html')
+console.log(await js("[$('layout').hidden,$('pet').naturalWidth,document.title]"))
+await shot('desktop-ui')
+await js("document.getElementById('query').value='garden';document.getElementById('query').oninput();document.querySelector('#chats button').click()")
+await shot('search')
+await js("document.getElementById('query').value='';document.getElementById('folderName').value='Launch notes';document.getElementById('create').requestSubmit();document.getElementById('prompt').value='Plan the next release';document.getElementById('composer').requestSubmit()")
+await new Promise(r=>setTimeout(r,230))
+await shot('folders')
+fs.unlinkSync('review/render.html')
+await close()

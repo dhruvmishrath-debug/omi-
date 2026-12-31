@@ -91,3 +91,7 @@ google-desktop.json
 
 # Local-only preview artifacts
 /docs/local-preview/
+
+# Generated isolated website build and local browser review
+/docs/public/
+/review/

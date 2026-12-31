@@ -1,5 +1,7 @@
 # Omi
 
+Made by Dhruv Mishra · [Official Omi website](https://omi-workspace-delta.vercel.app/)
+
 <p align="center">
   <img src="assets/omi-loop.png" width="112" alt="Omi C Loop logo" />
 </p>

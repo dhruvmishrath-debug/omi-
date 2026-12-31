@@ -14,3 +14,8 @@
 [data-sky="night"] #first-open aside{color:#faf7ff;background:#292334}
 [data-sky="night"] #first-open aside p{color:#ded6ed}
 [data-sky="night"] #first-open aside a{color:#d6baff}
+
+#return-to-omi{display:none;scroll-margin-top:100px;margin:4rem auto;text-align:center;max-width:32rem;padding:3rem 1rem;background:linear-gradient(145deg,#916aff21,#9067ed08);border:1px solid #9773db66;border-radius:28px}
+#return-to-omi:target{display:block}
+#return-to-omi h1{font-size:clamp(28px,4vw,42px);margin:16px 0}
+#return-to-omi p{line-height:1.55;margin:18px auto;max-width:34ch}
