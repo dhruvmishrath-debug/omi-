@@ -1015,6 +1015,8 @@ test('all companion choices persist, Tara restores Khushi, pin and size stay in 
     await press(app,'Mini & Avatar');
     expect(byLabel(app,'Khushi').props.accessibilityState.checked).toBe(true);
     await press(app,'Walk around');
+    expect(prefs.values.miniWalk).toBe('true');
+    await press(app,'Walk around');
     expect(prefs.values.miniWalk).toBe('false');
     for(const [id,label] of Object.entries(petLabels)){
       await press(app,label as string);
@@ -1310,4 +1312,270 @@ test('five tabs use one native request and layouts survive relaunch',async()=>{
     await layout(app,1280,720);await press(app,'Settings');await press(app,'Appearance');
     expect(byLabel(app,'Studio layout').props.accessibilityState.checked).toBe(true);
   }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=previous;}
+});
+
+test('Code keeps unsaved tabs across Chat and saves only the selected file', async()=>{
+  const old=NativeModules.OmiSecureStore;
+  const saveCodeFile=jest.fn(async()=>true);
+  const setCodeDirty=jest.fn();
+  NativeModules.OmiSecureStore={setCodeDirty,saveCodeFile,listWorkspaceFiles:jest.fn(async()=>['a.js','b.js'].map(name=>({name,path:name,isDirectory:false}))),readWorkspaceFile:jest.fn(async()=> 'before')};
+  const app=await mount();
+  try{
+    expect(()=>byLabel(app,'Terminal')).toThrow();
+    await press(app,'Omi Code');
+    await press(app,'Open a.js');
+    await fill(app,'Code editor','after');
+    await press(app,'Open b.js');
+    await press(app,'Chat');
+    await press(app,'Omi Code');
+    await press(app,'Tab a.js');
+    expect(saveCodeFile).not.toHaveBeenCalled();
+    await press(app,'Save');
+    expect(saveCodeFile).toHaveBeenCalledWith('/tmp/my-project','a.js','before','after');
+    expect(setCodeDirty).toHaveBeenLastCalledWith(false);
+    await press(app,'Activity');
+    expect(JSON.stringify(app.toJSON())).toContain('Saved a.js');
+  }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=old}
+});
+
+test('Code terminal and assistant require approval and only attach on request',async()=>{
+ const old=NativeModules.OmiSecureStore;
+ const runWorkspaceCommand=jest.fn(async()=>({exitCode:0,output:'Hello'}));
+ NativeModules.OmiSecureStore={runWorkspaceCommand,listWorkspaceFiles:jest.fn(async()=>[{path:'demo.py',name:'demo.py'}]),readWorkspaceFile:jest.fn(async()=>'print(42)')};
+ jest.mocked(askProvider).mockResolvedValue('Answer from test provider');
+ const app=await mount();
+ const click=(label:string)=>act(async()=>{byLabel(app,label).props.onPress()});
+ try{
+  await press(app,'Omi Code');
+  await press(app,'Open demo.py');
+  expect(()=>byLabel(app,'Terminal 1')).toThrow();
+  expect(()=>byLabel(app,'Run terminal command')).toThrow();
+  await fill(app,'Terminal command','python3 demo.py');
+  await click('Run terminal command');
+  expect(runWorkspaceCommand).not.toHaveBeenCalled();
+  await press(app,'Allow permission');
+  expect(runWorkspaceCommand).toHaveBeenCalledWith('/tmp/my-project','python3 demo.py');
+  await fill(app,'Terminal command','unfinished');
+  await press(app,'Terminal options');
+  await press(app,'Recall last command');
+  expect(app.root.findAll(n=>n.props.accessibilityLabel==='Terminal command'&&n.props.onChangeText).at(-1)!.props.value).toBe('python3 demo.py');
+  await act(async()=>app.root.findAll(n=>n.props.accessibilityLabel==='Terminal command'&&n.props.onChangeText).at(-1)!.props.onKeyPress({nativeEvent:{key:'ArrowDown'}}));
+  expect(app.root.findAll(n=>n.props.accessibilityLabel==='Terminal command'&&n.props.onChangeText).at(-1)!.props.value).toBe('unfinished');
+  await fill(app,'Code prompt','Explain');
+  await click('Send coding task');
+  expect(askProvider).not.toHaveBeenCalled();
+  await press(app,'Allow permission');
+  expect(jest.mocked(askProvider).mock.lastCall?.[1]).toEqual([{role:'user',text:'Explain'}]);
+  await fill(app,'Code prompt','Explain again');
+  await press(app,'Add to Agent');
+  await press(app,'+ Attach file');
+  await click('Send coding task');
+  await press(app,'Cancel permission');
+  expect(askProvider).toHaveBeenCalledTimes(1);
+  await click('Send coding task');
+  await press(app,'Allow permission');
+  expect(jest.mocked(askProvider).mock.lastCall?.[1].at(-1)?.text).toContain('print(42)');
+  expect(jest.mocked(askProvider).mock.lastCall?.[3]).toBe('Code');
+ }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=old}
+});
+
+test('Code keeps parallel model replies and terminal tabs separate in Full access', async()=>{
+ const old=NativeModules.OmiSecureStore;
+ const runWorkspaceCommand=jest.fn(async()=>({exitCode:0,output:'alpha result'}));
+ NativeModules.OmiSecureStore={runWorkspaceCommand,listWorkspaceFiles:async()=>[],getPreference:async(k:string)=>k==='computerAccessMode'?'full-access':null,
+ selectAttachments:async()=>[{path:'/test.png',kind:'image',name:'test.png'}],
+ readAttachments:async()=>[{path:'/test.png',kind:'image',name:'test.png',image:'data:image/png;base64,AAAA'}]};
+ let finish!:(text:string)=>void;
+ jest.mocked(askProvider).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce('second result');
+ const app=await mount();
+ const click=(label:string)=>act(async()=>{byLabel(app,label).props.onPress()});
+ try{
+  await press(app,'Omi Code');
+  await fill(app,'Code prompt','first');await click('Send coding task');
+  await press(app,'Add to Agent');
+  await press(app,'New code chat');
+  await press(app,'Choose coding model');await press(app,'Use OpenCode CLI · default');
+  await press(app,'Add to Agent');
+  await press(app,'Attach files and images');
+  await fill(app,'Code prompt','second');await click('Send coding task');
+  expect(askProvider).toHaveBeenCalledTimes(2);
+  expect(jest.mocked(askProvider).mock.lastCall?.[4]?.[0].image).toContain('data:image');
+  await act(async()=>finish('first result'));
+  expect(JSON.stringify(app.toJSON())).toContain('second result');
+  expect(JSON.stringify(app.toJSON())).not.toContain('first result');
+  await press(app,'Code chat 1');
+  expect(JSON.stringify(app.toJSON())).toContain('first result');
+  await fill(app,'Terminal command','echo alpha');await click('Run terminal command');
+  await press(app,'New terminal');
+  expect(JSON.stringify(app.toJSON())).not.toContain('alpha result');
+  await press(app,'Terminal 1');
+  expect(JSON.stringify(app.toJSON())).toContain('alpha result');
+ }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=old}
+});
+
+test('Code explorer expands nested folders and split editors save their own files',async()=>{
+ const old=NativeModules.OmiSecureStore;
+ const saveCodeFile=jest.fn(async()=>true);
+ const file=(name:string,path:string,isDirectory=false)=>({name,path,isDirectory});
+ NativeModules.OmiSecureStore={saveCodeFile,listWorkspaceFiles:async(_:string,path:string)=>path?[file('index.ts','src/index.ts')]:[file('src','src',true),file('notes.md','notes.md')],readWorkspaceFile:async(_:string,path:string)=>path};
+ const app=await mount();
+ try{
+  await press(app,'Omi Code');
+  await press(app,'Open src');
+  await press(app,'Open src/index.ts');
+  await press(app,'Open notes.md');
+  await press(app,'Split editor');
+  const box=app.root.findAll(n=>n.props.accessibilityLabel==='Right code editor'&&n.props.onFocus).at(-1)!;
+  expect(box.props.value).toBe('src/index.ts');
+  await act(async()=>box.props.onFocus());
+  await fill(app,'Right code editor','const a = 42;');
+  await press(app,'Save');
+  expect(saveCodeFile).toHaveBeenCalledWith('/tmp/my-project','src/index.ts','src/index.ts','const a = 42;');
+  await press(app,'Swap editors');
+  expect(app.root.findAll(n=>n.props.accessibilityLabel==='Code editor'&&n.props.onChangeText).at(-1)?.props.value).toBe('const a = 42;');
+  await press(app,'Close split');
+  await press(app,'Problems');
+  expect(JSON.stringify(app.toJSON())).toContain('No diagnostics');
+ } finally {await act(async()=>app.unmount());NativeModules.OmiSecureStore=old}
+});
+
+test('Run passes a paged script by path after approval without loading the entire file',async()=>{
+ const old=NativeModules.OmiSecureStore;
+ const streamCommand=jest.fn(async()=>({exitCode:0,output:'large script complete'}));
+ const readWorkspaceFile=jest.fn();
+ NativeModules.OmiSecureStore={runWorkspaceCommand:jest.fn(),streamCommand,commandTail:async()=>'',readWorkspaceFile,
+ listWorkspaceFiles:async()=>[{path:'large.py',name:'large.py',size:21474836480}],
+ readCodePage:async()=>({text:'# first page',pages:327680})};
+ const app=await mount();
+ try{
+ await press(app,'Omi Code');
+ await press(app,'Open large.py');
+ await act(async()=>{byLabel(app,'Run saved file').props.onPress()});
+ expect(streamCommand).not.toHaveBeenCalled();
+ await press(app,'Allow permission');
+ expect(streamCommand).toHaveBeenCalledWith('/tmp/my-project',"python3 -u './large.py'",expect.any(String));
+ expect(readWorkspaceFile).not.toHaveBeenCalled();
+ }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=old}
+});
+
+test('Code focus restores Explorer, Agent draft and dock with unsaved source intact',async()=>{
+ const old=NativeModules.OmiSecureStore;
+ NativeModules.OmiSecureStore={listWorkspaceFiles:async()=>[{name:'app.py',path:'app.py'}],readWorkspaceFile:async()=>'print(1)'};
+ const app=await mount();
+ const value=(label:string)=>app.root.findAll(n=>n.props.accessibilityLabel===label&&n.props.onChangeText).at(-1)?.props.value;
+ try{
+  await press(app,'Omi Code');
+  await press(app,'Open app.py');
+  await fill(app,'Code editor','print(2)');
+  await fill(app,'Code prompt','Review this');
+  await fill(app,'Terminal command','pwd');
+  await press(app,'Toggle editor focus');
+  expect(value('Code editor')).toBe('print(2)');
+  expect(value('Code prompt')).toBeUndefined();
+  expect(value('Terminal command')).toBeUndefined();
+  await press(app,'Toggle editor focus');
+  expect(value('Code prompt')).toBe('Review this');
+  expect(value('Terminal command')).toBe('pwd');
+  expect(byLabel(app,'Open app.py')).toBeTruthy();
+ }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=old}
+});
+
+test('Split terminal keeps both command drafts when switching and collapsing',async()=>{
+ const old=NativeModules.OmiSecureStore;
+ NativeModules.OmiSecureStore={listWorkspaceFiles:async()=>[]};
+ const app=await mount();
+ const draft=()=>app.root.findAll(n=>n.props.accessibilityLabel==='Terminal command'&&n.props.onChangeText).at(-1)?.props.value;
+ try{
+  await press(app,'Omi Code');
+  await fill(app,'Terminal command','pwd');
+  await press(app,'Split terminal');
+  expect(draft()).toBe('');
+  await fill(app,'Terminal command','ls');
+  await press(app,'Activate split terminal');
+  expect(draft()).toBe('pwd');
+  await press(app,'Split terminal');
+  await press(app,'Terminal 2');
+  expect(draft()).toBe('ls');
+  await press(app,'Terminal options');
+  await press(app,'Filter output');
+  await fill(app,'Filter terminal lines','hello');
+  await press(app,'Output');
+  await press(app,'Terminal');
+  expect(draft()).toBe('ls');
+ }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=old}
+});
+
+test('Agent scopes Approve All to one build and remembers confirmed Full Access',async()=>{
+  const previous=NativeModules.OmiSecureStore;
+  const prefs=fakePreferences();
+  const files=new Map<string,string>();
+  const runWorkspaceCommand=jest.fn(async()=>({exitCode:0,output:'OK'}));
+  NativeModules.OmiSecureStore={...prefs,localCodeAvailable:async()=>true,localCode:async()=>'```py\nprint(42)\n```',
+    saveCodeFile:async(_:string,path:string,_old:any,text:string)=>{files.set(path,text);return true},
+    readWorkspaceFile:async(_:string,path:string)=>files.get(path),runWorkspaceCommand,listWorkspaceFiles:async()=>[]};
+  const app=await mount();
+  const build=async(name:string)=>{
+    await fill(app,'Code prompt','/build '+name+'.py print 42');
+    await act(async()=>{byLabel(app,'Send coding task').props.onPress()});
+  };
+  try{
+    await press(app,'Omi Code');
+    await build('first');
+    await press(app,'Approve All');
+    expect(runWorkspaceCommand).toHaveBeenCalledTimes(1);
+    await build('second');
+    await press(app,'Allow permission');
+    expect(runWorkspaceCommand).toHaveBeenCalledTimes(1);
+    await press(app,'Full Access');
+    await press(app,'Allow permission');
+    expect(prefs.values.computerAccessMode).toBe('full-access');
+    await build('third');
+    expect(runWorkspaceCommand).toHaveBeenCalledTimes(3);
+    await press(app,'Return to approval prompts');
+    expect(prefs.values.computerAccessMode).toBe('ask-every-time');
+  }finally{await act(async()=>app.unmount());NativeModules.OmiSecureStore=previous}
+});
+
+test('Code hides welcome shortcuts and keeps explorer and dock controls',async()=>{
+  const old=NativeModules.OmiSecureStore;
+  NativeModules.OmiSecureStore={listWorkspaceFiles:async()=>[]};
+  const app=await mount();
+  try {
+    await press(app,'Omi Code');
+    for(const label of ['Create from welcome','Find from welcome','Terminal from welcome','Plan a change','Review code','Write tests']) expect(app.root.findAllByProps({accessibilityLabel:label})).toHaveLength(0);
+    await press(app,'New explorer file');
+    expect(byLabel(app,'Create file')).toBeDefined();
+    await press(app,'Cancel new file');
+    await press(app,'Search explorer');
+    expect(app.root.findAllByProps({accessibilityLabel:'Filter files'}).length).toBeGreaterThan(0);
+    await press(app,'Toggle bottom panel');
+    await press(app,'Toggle bottom panel');
+    await press(app,'New terminal');
+    expect(byLabel(app,'Terminal 2').props.accessibilityState.selected).toBe(true);
+    await press(app,'Resize bottom panel');
+    expect(byLabel(app,'Resize bottom panel').props.accessibilityState.selected).toBe(true);
+    await press(app,'Terminal 1');
+    expect(byLabel(app,'Terminal 1').props.accessibilityState.selected).toBe(true);
+  } finally { await act(async()=>app.unmount()); NativeModules.OmiSecureStore=old; }
+});
+
+test('menu bar routes Code, recent chats, new chat and settings to the main window',async()=>{
+  const previousStore=NativeModules.OmiSecureStore;
+  NativeModules.OmiSecureStore={listWorkspaceFiles:async()=>[]};
+  const previous=NativeModules.OmiShortcuts;
+  NativeModules.OmiShortcuts={updateMiniState:jest.fn(),addListener:jest.fn(),removeListeners:jest.fn()};
+  const app=await mount();
+  const send=(action:string,chat?:string)=>act(async()=>{DeviceEventEmitter.emit('OmiMiniCommand',{action,chat})});
+  try{
+    await send('desktopCode');
+    expect(byLabel(app,'New terminal')).toBeDefined();
+    await send('desktopRecent','Missing');
+    expect(byLabel(app,'New terminal')).toBeDefined();
+    await send('desktopRecent','First chat');
+    expect(app.root.findAllByProps({children:'Hi'}).length).toBeGreaterThan(0);
+    await send('desktopNew');
+    expect(app.root.findAllByProps({children:'Hi'})).toHaveLength(0);
+    await send('desktopSettings');
+    expect(app.root.findAllByProps({children:'Appearance'}).length).toBeGreaterThan(0);
+  }finally{await act(async()=>app.unmount());NativeModules.OmiShortcuts=previous;NativeModules.OmiSecureStore=previousStore}
 });

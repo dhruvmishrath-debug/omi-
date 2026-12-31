@@ -21,6 +21,14 @@ struct OmiApp: App {
       } else {
         ReactNativeView(factory: appDelegate.reactNativeFactory)
         .frame(minWidth: 540, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        .onOpenURL { url in
+          guard url.absoluteString == "omi-desktop://return" else { return }
+          openWindow(id: "main")
+          NSApp.activate(ignoringOtherApps: true)
+          let main = NSApp.windows.first(where: { $0.title == "Omi" })
+          main?.deminiaturize(nil)
+          main?.makeKeyAndOrderFront(nil)
+        }
         .onAppear {
           appDelegate.showOmiMiniPanel {
             openWindow(id: "main")
@@ -56,7 +64,111 @@ final class OmiMiniPanel: NSPanel {
 
 // MARK: - App Delegate
 
-class AppDelegate: NSObject, NSApplicationDelegate {
+private final class OmiCloseProxy: NSObject, NSWindowDelegate {
+  weak var original: NSWindowDelegate?
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    sender.orderOut(nil)
+    return false
+  }
+  override func responds(to selector: Selector!) -> Bool {
+    super.responds(to: selector) || original?.responds(to: selector) == true
+  }
+  override func forwardingTarget(for selector: Selector!) -> Any? {
+    original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+  }
+}
+
+class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+  private var statusItem: NSStatusItem?
+  private var reopenMain: (() -> Void)?
+  private var closeProxy: OmiCloseProxy?
+
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    revealMain()
+    return false
+  }
+
+  private func revealMain() {
+    NSApp.unhide(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    if let window = NSApp.windows.first(where: { $0.title == "Omi" }) {
+      if window.isMiniaturized { window.deminiaturize(nil) }
+      window.makeKeyAndOrderFront(nil)
+    } else { reopenMain?() }
+  }
+
+  private func installMenu() {
+    guard statusItem == nil else { return }
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    statusItem = item
+    let file = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/assets/assets/omi-code-mark.png")
+    if let icon = NSImage(contentsOf: file) {
+      icon.size = NSSize(width: 26, height: 14)
+      icon.isTemplate = true
+      item.button?.image = icon
+    } else { item.button?.title = "Omi" }
+    item.button?.toolTip = "Omi"
+    item.button?.setAccessibilityLabel("Omi")
+    let menu = NSMenu(title: "Omi")
+    menu.delegate = self
+    item.menu = menu
+    menuNeedsUpdate(menu)
+  }
+
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    menu.removeAllItems()
+    func add(_ title: String, _ symbol: String, _ action: String) {
+      let entry = menu.addItem(withTitle:title, action:#selector(menuAction(_:)), keyEquivalent:"")
+      entry.target = self
+      entry.representedObject = action
+      entry.image = NSImage(systemSymbolName:symbol, accessibilityDescription:nil)
+    }
+    add("Open Omi","macwindow","open")
+    add("New Chat","square.and.pencil","desktopNew")
+    add("Recent Chats","clock","recent")
+    let recent = NSMenu()
+    let chats = OmiMiniStore.shared.state.recentChats
+    if chats.isEmpty { recent.addItem(withTitle:"No recent chats",action:nil,keyEquivalent:"") }
+    for chat in chats.prefix(12) {
+      let title = chat.replacingOccurrences(of:"\n",with:" ")
+      let entry = recent.addItem(withTitle:String(title.prefix(52)) + (title.count > 52 ? "…" : ""),action:#selector(menuAction(_:)),keyEquivalent:"")
+      entry.target = self
+      entry.representedObject = "desktopRecent"
+      entry.identifier = NSUserInterfaceItemIdentifier(chat)
+    }
+    menu.items.last?.submenu = recent
+    add("Omi Code","chevron.left.forwardslash.chevron.right","desktopCode")
+    menu.addItem(.separator())
+    let visible = miniPanel?.isVisible == true
+    add(visible ? "Hide Mini" : "Show Mini",visible ? "eye.slash" : "eye","mini")
+    add("Settings…","gearshape","desktopSettings")
+    menu.addItem(.separator())
+    add("Quit Omi","power","quit")
+  }
+
+  @MainActor @objc private func menuAction(_ sender: NSMenuItem) {
+    guard let action = sender.representedObject as? String else { return }
+    if action == "quit" { NSApp.terminate(nil); return }
+    if action == "mini", let panel = miniPanel {
+      let hide = panel.isVisible
+      UserDefaults.standard.set(hide,forKey:"omi.miniHidden")
+      if hide { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+      OmiMiniStore.shared.send(hide ? "miniHidden" : "miniShown")
+      return
+    }
+    revealMain()
+    if action != "open" {
+      OmiMiniStore.shared.send(action,fields: sender.identifier.map { ["chat":$0.rawValue] } ?? [:])
+    }
+  }
+
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    OmiCodeWindow.confirmQuit() ? .terminateNow : .terminateCancel
+  }
+
   private var reactNativeDelegate: ReactNativeDelegate!
   var reactNativeFactory: RCTReactNativeFactory!
   private var miniPanel: NSPanel?
@@ -126,8 +238,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func showOmiMiniPanel(openMain: @escaping () -> Void) {
+    reopenMain = openMain
+    installMenu()
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let window = NSApp.windows.first(where: { $0.title == "Omi" }),
+            !(window.delegate is OmiCloseProxy) else { return }
+      let proxy = OmiCloseProxy()
+      proxy.original = window.delegate
+      self.closeProxy = proxy
+      window.delegate = proxy
+    }
     if let miniPanel {
-      if !miniPanel.isVisible { miniPanel.orderFrontRegardless() }
+      if !miniPanel.isVisible && !UserDefaults.standard.bool(forKey:"omi.miniHidden") { miniPanel.orderFrontRegardless() }
       return
     }
 
@@ -159,7 +281,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     miniPanel = panel
     observeOutsideClicks(panel)
-    panel.orderFrontRegardless()
+    if !UserDefaults.standard.bool(forKey:"omi.miniHidden") { panel.orderFrontRegardless() }
     updateOmiMiniPanelLevel()
   }
 
@@ -203,7 +325,11 @@ struct ReactNativeView: NSViewRepresentable {
   let factory: RCTReactNativeFactory
 
   func makeNSView(context: Context) -> NSView {
-    factory.rootViewFactory.view(withModuleName: "Omi")
+    let code = CommandLine.arguments.contains("--omi-code")
+    return factory.rootViewFactory.view(withModuleName: "Omi", initialProperties: [
+      "startInCode": code,
+      "initialFile": code ? UserDefaults.standard.string(forKey: "omi.initialFile") ?? "" : ""
+    ])
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {}

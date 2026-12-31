@@ -626,7 +626,7 @@ private struct PetPerformance: View {
 }
 
 struct OmiDesktopBuddy: View {
-  @AppStorage("omi.miniWalk") private var walkSetting = "true"
+  @AppStorage("omi.miniWalk") private var walkSetting = "false"
   @State private var strolling = false
   @State private var typing = false
   @State private var typingBeat = 0
@@ -937,7 +937,7 @@ struct OmiDesktopBuddy: View {
   }
 
   private var canStroll: Bool {
-    miniMascot != "khushi" && walkSetting != "false" && !reduceMotion && state.ready && !pending && !hovering &&
+    miniMascot != "khushi" && walkSetting == "true" && !reduceMotion && state.ready && !pending && !hovering &&
       !expanded && !optionsOpen && !showsVoice && !showActivity && !hasUnreadReply &&
       !pickingAttachments && !controlsPinned && !jumping && perch == nil && dragStart == nil &&
       dragEndedAt == nil && reaction == nil && (state.phase == nil || state.phase == .idle)
@@ -1200,6 +1200,7 @@ struct OmiDesktopBuddy: View {
         optionRow("Hide Mini", icon: "eye.slash") {
           collapse()
           NSApp.windows.first(where: { $0.title == "Omi mini" })?.orderOut(nil)
+          UserDefaults.standard.set(true,forKey:"omi.miniHidden")
           store.send("miniHidden")
         }
       }

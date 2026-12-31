@@ -39,6 +39,24 @@ private final class GoogleCallback {
     callback.resume(with: result)
   }
 
+  private var browser: NWConnection?
+  @MainActor func reply(_ success:Bool, website:Bool = false) {
+    guard let connection = browser else {return}
+    browser = nil
+    let title = success ? "Signed in to Omi" : "Sign-in incomplete"
+    let html = """
+    <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Omi</title>
+    <body style="background:#14131a;color:white;text-align:center;font:16px system-ui;padding:18vh 5vw">
+    <main style="margin:auto;max-width:400px;padding:38px 20px;border:1px solid #534869;border-radius:24px;background:#211f2b">
+    <strong style="color:#c5afff">OMI · MAC</strong><h1>\(title)</h1>
+    <a style="display:inline-block;background:#cabaff;color:#191528;padding:14px 26px;border-radius:32px;text-decoration:none" href="omi-desktop://return">Return to Omi</a>
+    <p>If the app doesn’t open, select Omi in your Dock.</p></main></body></html>
+    """
+    let start = website && success ? "303 See Other\r\nLocation: https://omi-workspace-delta.vercel.app/mac#return-to-omi" : "200 OK"
+    let response = "HTTP/1.1 "+start+"\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"+html
+    connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+  }
+
   private func receive(_ connection: NWConnection, _ previous: Data = Data()) {
     connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] bytes, _, done, error in
       guard let self, pending != nil, let bytes, error == nil else { connection.cancel(); return }
@@ -55,14 +73,12 @@ private final class GoogleCallback {
             fields.first(where: { $0.name == "state" })?.value == state,
             let port = listener.port else { connection.cancel(); return }
       let code = fields.first(where: { $0.name == "code" })?.value
-      let message = code == nil ? "Sign-in cancelled." : "Return to Omi to finish signing in."
-      let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" + message
-      connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
-      guard let code, !code.isEmpty else { finish(.failure(LoginError("Sign-in cancelled or denied."))); return }
+      self.browser = connection
+      guard let code, !code.isEmpty else { Task { @MainActor in self.reply(false) };finish(.failure(LoginError("Sign-in cancelled or denied."))); return }
       finish(.success(["code": code, "code_verifier": verifier, "grant_type": "authorization_code",
                        "redirect_uri": "http://127.0.0.1:\(port)/callback"]))
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { connection.cancel() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in if self?.browser !== connection { connection.cancel() } }
   }
 
   @MainActor func run(client: String) async throws -> [String:String] {
@@ -159,7 +175,9 @@ final class OmiGoogle: NSObject {
       }
       clientSecret = config["client_secret"] as? String
     }
-    if action == "in" { fields = try await GoogleCallback().run(client:client) }
+    let callback = action == "in" ? try GoogleCallback() : nil
+    defer { if let callback { Task { @MainActor in callback.reply(false) } } }
+    if let callback { fields = try await callback.run(client:client) }
     fields["client_id"] = client
     if let clientSecret, !clientSecret.isEmpty { fields["client_secret"] = clientSecret }
     var request = URLRequest(url:URL(string:"https://oauth2.googleapis.com/token")!)
@@ -207,6 +225,14 @@ final class OmiGoogle: NSObject {
       entry[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
       try clear()
       guard SecItemAdd(entry as CFDictionary,nil) == errSecSuccess else { throw LoginError("Could not save Google login in Keychain.") }
+    }
+    if let callback {
+      var check = URLRequest(url: URL(string:"https://omi-workspace-delta.vercel.app/mac")!)
+      check.timeoutInterval = 2
+      check.httpShouldHandleCookies = false
+      let page = try? await session.data(for:check)
+      let ready = page.map { String(decoding:$0.0,as:UTF8.self).contains("omi-desktop://return") } ?? false
+      await callback.reply(true, website:ready)
     }
     return ["id":id, "email":email, "name":user["name"] as? String ?? email, "photo":user["picture"] as? String ?? ""]
   }
