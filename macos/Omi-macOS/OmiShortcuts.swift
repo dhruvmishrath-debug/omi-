@@ -18,7 +18,48 @@ class OmiShortcuts: RCTEventEmitter {
   private var customShortcutKeyDown = false
 
   override static func requiresMainQueueSetup() -> Bool { true }
-  override func supportedEvents() -> [String]? { ["OmiShortcut", "OmiMiniCommand", "OmiClipboardPaste", "OmiShortcutCapture"] }
+  override func supportedEvents() -> [String]? { ["OmiShortcut", "OmiMiniCommand", "OmiClipboardPaste", "OmiShortcutCapture","OmiTerminalKey"] }
+
+  // Only the explicitly focused Omi PTY field receives terminal input.
+  private func routeTerminal(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown, let window=event.window, window.isKeyWindow,
+          let responder=window.firstResponder as? NSView else { return false }
+    var view:NSView? = responder
+    var job:String?
+    while let item=view {
+      let identifier = item.accessibilityIdentifier()
+      if identifier.hasPrefix("omi-pty-") {
+        let value=String(identifier.dropFirst(8))
+        if UUID(uuidString:value) != nil {job=value}
+        break
+      }
+      view=item.superview
+    }
+    guard let job else {return false}
+    let flags=event.modifierFlags
+    if flags.contains(.command) {return false}
+    if event.keyCode==48 && flags.contains(.shift) {return false}
+    let special:[UInt16:String] = [
+      48:"\t",36:"\r",76:"\r",51:"\u{7f}",53:"\u{1b}",117:"\u{1b}[3~",
+      123:"\u{1b}[D",124:"\u{1b}[C",125:"\u{1b}[B",126:"\u{1b}[A",
+      115:"\u{1}",119:"\u{5}",116:"\u{1b}[5~",121:"\u{1b}[6~",
+      122:"\u{1b}OP",120:"\u{1b}OQ",99:"\u{1b}OR",118:"\u{1b}OS",
+      96:"\u{1b}[15~",97:"\u{1b}[17~",98:"\u{1b}[18~",100:"\u{1b}[19~",
+      101:"\u{1b}[20~",109:"\u{1b}[21~",103:"\u{1b}[23~",111:"\u{1b}[24~"
+    ]
+    var bytes=special[event.keyCode] ?? event.characters ?? ""
+    if flags.contains(.option) {
+      if event.keyCode==123 {bytes="\u{1b}b"}
+      if event.keyCode==124 {bytes="\u{1b}f"}
+      if event.keyCode==51 {bytes="\u{17}"}
+    }
+    if flags.contains(.control),let ascii=event.charactersIgnoringModifiers?.uppercased().first?.asciiValue, (65...90).contains(ascii) {
+      bytes=String(UnicodeScalar(ascii-64))
+    }
+    guard !bytes.isEmpty else {return false}
+    sendEvent(withName:"OmiTerminalKey",body:["job":job,"input":bytes])
+    return true
+  }
 
   override func startObserving() {
     guard monitor == nil else { return }
@@ -36,6 +77,7 @@ class OmiShortcuts: RCTEventEmitter {
         MainActor.assumeIsolated { self?.handleDictationShortcut(event) }
         return event
       }
+      if self?.routeTerminal(event) == true { return nil }
       let handled = MainActor.assumeIsolated { self?.handleDictationShortcut(event) ?? false }
       if handled { return nil }
       guard event.type == .keyDown else { return event }
@@ -50,6 +92,7 @@ class OmiShortcuts: RCTEventEmitter {
       guard event.modifierFlags.contains(.command), let key = event.charactersIgnoringModifiers?.lowercased() else { return event }
       let action: String?
       switch key {
+      case "s" where event.window?.title == "Omi" && event.modifierFlags.intersection([.shift,.control,.option]).isEmpty: action = "saveCode"
       case ".": action = "stopTask"
       case "b": action = "toggleSidebar"
       case "n": action = "newTask"

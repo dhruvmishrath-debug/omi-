@@ -32,6 +32,7 @@ function startHost(workspace = '') {
   if (workspace) hostArgs.push('--workspace', workspace, '--allow-code');
   hostProcess = spawn(python, hostArgs, {
     cwd: companion,
+    env: {...process.env, PYTHONUTF8:'1'},
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -85,15 +86,20 @@ function openWindow() {
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({action:'deny'}));
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (new URL(url).origin !== hostOrigin) event.preventDefault();
+    event.preventDefault();
   });
-  mainWindow.loadURL(`${hostOrigin}/#pairKey=${encodeURIComponent(hostKey)}`).catch(() => {
+  mainWindow.webContents.on('did-finish-load',()=>{
+    if(mainWindow && new URL(mainWindow.webContents.getURL()).origin===hostOrigin)
+      mainWindow.webContents.send('omi:connect',hostKey);
+  });
+  mainWindow.loadURL(`${hostOrigin}/`).catch(() => {
     if (!app.isQuitting) dialog.showErrorBox('Connection failed', 'Restart Omi to reconnect to its local host.');
   });
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
 app.whenReady().then(async () => {
+  require('./desktop.cjs').register(require('electron'),()=>mainWindow,()=>hostOrigin);
   const choice = await dialog.showMessageBox({
     type: 'info',
     title: 'Set up Omi workspace',

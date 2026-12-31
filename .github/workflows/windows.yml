@@ -1,0 +1,61 @@
+name: Windows installer review
+on:
+  workflow_dispatch:
+  push:
+    branches: [omi/windows-download-center]
+    paths: ['windows/omi-desktop/**', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+jobs:
+  exe:
+    if: github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: windows/omi-desktop
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test startup.test.cjs
+      - run: npm install --no-audit --no-fund
+      - run: npm run dist -- --x64 --publish never
+      - name: Install on disposable Windows VM and verify payload
+        run: |
+          $installer = (Resolve-Path 'dist/Omi-Setup-1.0.0.exe').Path
+          $dir = Join-Path $env:RUNNER_TEMP 'OmiReview'
+          $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$dir" -PassThru
+          if (!$process.WaitForExit(120000) -or $process.ExitCode -ne 0) { throw 'Silent install failed' }
+          foreach ($asset in @('Omi.exe','resources/app.asar','resources/docs/scene.png','resources/companion/host.py','resources/companion/desktop.html','resources/companion/workspace_chat.py','resources/agent/myagent.py','resources/assets/omi-loop.png','resources/assets/khushi.png')) {
+            if (!(Test-Path "$dir/$asset" -PathType Leaf)) { throw "Missing $asset" }
+          }
+          Get-FileHash -Algorithm SHA256 $installer
+          (Get-AuthenticodeSignature $installer).Status
+          $env:OMI_PYTHON = (Get-Command python).Source
+          $app = Start-Process "$dir/Omi.exe" -PassThru
+          try {
+            for ($i=0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw 'Omi exited before setup' }
+              if ($app.MainWindowTitle -eq 'Set up Omi workspace') { break }
+            }
+            if ($app.MainWindowTitle -ne 'Set up Omi workspace') { throw 'Setup dialog missing' }
+            Write-Output 'Installed Omi opened setup'
+          } finally { if (!$app.HasExited) { $app.Kill($true) } }
+      - name: Test renderer with synthetic data
+        run: python browser-smoke.py "C:\Program Files\Google\Chrome\Application\chrome.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Omi-Windows-unsigned-review
+          path: windows/omi-desktop/dist/Omi-Setup-*.exe
+          retention-days: 3
+          if-no-files-found: error

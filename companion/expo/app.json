@@ -3,7 +3,7 @@
     "name": "Omi",
     "slug": "omi-companion",
     "version": "0.0.1",
-    "icon": "../../assets/omi-app-icon.png",
+    "icon": "../../assets/omi-loop-1024.png",
     "platforms": [
       "android",
       "ios"

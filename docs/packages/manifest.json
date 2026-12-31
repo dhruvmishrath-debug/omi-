@@ -1,0 +1,18 @@
+[
+  {
+    "name": "Omi-macOS-arm64-preview.dmg",
+    "parts": [
+      "Omi-macOS-arm64-preview.dmg"
+    ],
+    "sha256": "d9c1cb22f97d786f234c059b993166d4f5c64150e0573dec32909c7ac4db30c2"
+  },
+  {
+    "name": "Omi-Windows-x64-preview.exe",
+    "parts": [
+      "Windows-x64-0.part",
+      "Windows-x64-1.part",
+      "Windows-x64-2.part"
+    ],
+    "sha256": "79c0cd603c1835432de01512bddc3e3b24c60f13ab3db0fe1b9b4326b5e95086"
+  }
+]

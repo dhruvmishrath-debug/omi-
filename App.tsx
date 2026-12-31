@@ -31,6 +31,7 @@ import { interpretLocalCommand, isOmiLocalModel, OMI_LOCAL_URL } from './models'
 import { COLORS } from './companion/omiTheme';
 import {AvatarPicker, DesktopTheme, IconButton, Landscape, Sidebar, Starters, SurfaceButton, Toolbar, palettes, usePalette, type Mascot, type Panel, type Screen} from './companion/DesktopUI';
 import {OmiIcon, type OmiIconName} from './companion/OmiIcon';
+import {CodeDesk} from './companion/CodeDesk';
 import {StudioScreen} from './companion/StudioScreen';
 
 // macOS adds pasteboard props to TextInput; the shared RN type surface omits them.
@@ -110,12 +111,12 @@ const ACCESS_OPTIONS = [
 const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_HISTORY = { tasks: [], conversations: {}, archivedTasks: [] };
 
-function App() {
+function App({startInCode=false,initialFile=""}:{startInCode?:boolean;initialFile?:string}={}) {
   const account = useGoogleAccount();
-  return <GoogleAccount.Provider value={account}><OmiApp /></GoogleAccount.Provider>;
+  return <GoogleAccount.Provider value={account}><OmiApp startInCode={startInCode} initialFile={initialFile} /></GoogleAccount.Provider>;
 }
 
-function OmiApp() {
+function OmiApp({startInCode,initialFile}:{startInCode:boolean;initialFile:string}) {
   const account = React.useContext(GoogleAccount)!;
   const initial = useWindowDimensions();
   const [bounds,setBounds] = useState<{width:number;height:number}>();
@@ -137,13 +138,13 @@ function OmiApp() {
   styles=useMemo(()=>resolveStyles(resolvedTheme,p,layoutName),[resolvedTheme,p,layoutName]);
   const narrowWindow = windowWidth < 850;
   const [screen, setScreen] = useState<Screen>('home');
-  const [panel, setPanel] = useState<Panel>('Chat');
+  const [panel, setPanel] = useState<Panel>(startInCode?'Code':'Chat');
   const [history, setHistory] = useState<LocalHistory>(EMPTY_HISTORY);
   const historyRef = useRef<LocalHistory>(EMPTY_HISTORY);
   const pendingHistoryWrite = useRef(Promise.resolve());
   const [historyReady, setHistoryReady] = useState(false);
   const [historyError, setHistoryError] = useState('');
-  const [approvalPrompt, setApprovalPrompt] = useState<{ title: string; message: string; action: string; mini: boolean; id: number } | null>(null);
+  const [approvalPrompt, setApprovalPrompt] = useState<{ title: string; message: string; action: string; mini: boolean; id: number; scope?:{all:boolean} } | null>(null);
   const approvalResolver = useRef<((allowed: boolean) => void) | null>(null);
   const approvalId = useRef(0);
   const [phoneHistory, setPhoneHistory] = useState<LocalHistory>(EMPTY_HISTORY);
@@ -152,7 +153,7 @@ function OmiApp() {
   const [folder,setFolder] = useState<string>();
   const [undo,setUndo] = useState<{task:string; previous?:string}>();
   const [fileResults,setFileResults] = useState<string[]>([]);
-  const [previewPath,setPreviewPath] = useState('');
+  const [previewPath,setPreviewPath] = useState(initialFile);
   const [day,setDay] = useState(()=>new Date().toDateString());
   useEffect(()=>{
     const timer=setInterval(()=>setDay(new Date().toDateString()),60000);
@@ -160,10 +161,10 @@ function OmiApp() {
   },[]);
   const today=useMemo(()=>todayChats(tasks,latest,new Date(day)),[tasks,latest,day]);
 
-  const requestConfirmation = (title: string, message: string, action: string, mini = false): Promise<boolean> => new Promise(resolve => {
+  const requestConfirmation = (title: string, message: string, action: string, mini = false, scope?:{all:boolean}): Promise<boolean> => new Promise(resolve => {
     if (approvalResolver.current) { resolve(false); return; }
     approvalResolver.current = resolve;
-    setApprovalPrompt({ title, message, action, mini, id: ++approvalId.current });
+    setApprovalPrompt({ title, message, action, mini, scope, id: ++approvalId.current });
   });
   const finishConfirmation = (allowed: boolean) => {
     const resolve = approvalResolver.current;
@@ -269,6 +270,13 @@ function OmiApp() {
   const [copyProject,setCopyProject]=useState('');
   const [copyError,setCopyError]=useState('');
   const [activeWorkspace, setActiveWorkspace] = useState('');
+  const [localCode,setLocalCode]=useState(false);
+  useEffect(()=>{NativeModules.OmiSecureStore?.localCodeAvailable?.().then(setLocalCode).catch(()=>{})},[]);
+  const [codeRoots,setCodeRoots]=useState<string[]>([]);
+  const saveEditor=useRef<null|(()=>void)>(null);
+  const dirtyRoots=useRef(new Set<string>());
+  const coding=screen==='home'&&panel==='Code';
+  useEffect(()=>{if(coding)setCodeRoots(old=>old.includes(activeWorkspace)?old:[...old,activeWorkspace])},[coding,activeWorkspace]);
   const [catalog,setProviders]=useState<ProviderConfig[]>([]);
   const providers=useMemo(()=>catalog.filter(item=>!item.disabled),[catalog]);
   const [defaultProviderId, setDefaultProviderId] = useState('');
@@ -301,7 +309,8 @@ function OmiApp() {
   const lastScroll = useRef({task: null as string | null, count: -1});
   const messageScroll = useRef<FlatList<Message> | null>(null);
   const drawer = narrowWindow && narrowSidebarOpen;
-  const rail = narrowWindow ? !drawer : collapsed;
+  const [codeSidebar,setCodeSidebar]=useState(false);
+  const rail = narrowWindow ? !drawer : coding ? !codeSidebar&&!searchOpen : collapsed;
   const mainWidth = windowWidth - (drawer ? 0 : rail ? 60 : compactSidebar || layoutName==='Console' ? 213 : 238);
   const chatInset = mainWidth < 590 ? 12 : 28;
   const starterPage = !messages.length;
@@ -562,7 +571,8 @@ function OmiApp() {
     const shortcuts = NativeModules.OmiShortcuts ? new NativeEventEmitter(NativeModules.OmiShortcuts) : null;
     const listener = shortcuts?.addListener('OmiShortcut', (action: string) => {
       if (action === 'newTask') startNewTask();
-      else if(action==='toggleSidebar') {setCollapsed(old=>!old);setNarrowSidebarOpen(old=>!old);}
+      else if(action==='saveCode') saveEditor.current?.();
+      else if(action==='toggleSidebar') {if(coding)setCodeSidebar(v=>!v);else setCollapsed(old=>!old);setNarrowSidebarOpen(old=>!old);}
       else if(action==='stopTask') miniHandler.current({action:'stopTask'});
       else if (action === 'search') openSearch();
       else if (action === 'settings') { setNarrowSidebarOpen(false); setProfileMenuOpen(false); setSearchOpen(false); setQuery(''); setSettingsTab('General'); setScreen('settings'); setMenu(null); }
@@ -573,7 +583,7 @@ function OmiApp() {
       if (items?.length) setAttachments(current => [...new Map([...current, ...items].map(item => [item.path, item])).values()].slice(0, 6));
     });
     return () => { listener?.remove(); clipboard?.remove(); };
-  }, [startNewTask, openSearch, insertClipboardText]);
+  }, [startNewTask, openSearch, insertClipboardText, coding]);
 
   useEffect(() => {
     if (!NativeModules.OmiShortcuts?.updateMiniState) return;
@@ -1549,13 +1559,40 @@ function OmiApp() {
     setWorkspaces(next); await saveWorkspaces(next);
   };
 
-  const runWorkspaceCommand = async (command: string) => {
+  const currentAccess=useRef(computerAccessMode);
+  currentAccess.current=computerAccessMode;
+  const codeApproval=(title:string,body:string,scope:{all:boolean})=>{
+    if(currentAccess.current==='full-access'||scope.all)return Promise.resolve(true);
+    return requestConfirmation(title,body,'Approve',false,scope);
+  };
+  const runWorkspaceCommand = async (command: string, tail?: (text:string)=>void, scope?:{all:boolean}) => {
     if (!activeWorkspace) throw new Error('Choose a workspace before running a command.');
-    await approveProviderAction('Run this terminal command?', `Run this shell command in ${activeWorkspace}? Commands can also access files outside the workspace.\n\n${command}`, true);
+    const detail=`Run this shell command in ${activeWorkspace}? Commands can also access files outside the workspace.\n\n${command}`;
+    if(scope){
+      if(!await codeApproval('Run this terminal command?',detail,scope)) throw Error('Run cancelled.');
+    }else await approveProviderAction('Run this terminal command?',detail,true);
     const run = NativeModules.OmiSecureStore?.runWorkspaceCommand;
     if (!run) throw new Error('The integrated terminal requires the updated Omi macOS app. Rebuild and reopen Omi.');
-    const result = await run(activeWorkspace, command) as { exitCode: number; timedOut: boolean; output: string };
-    return `${result.timedOut ? 'Timed out after 180 seconds' : `Exit code ${result.exitCode}`}${result.output ? `\n\n${result.output}` : ''}`;
+    const native = NativeModules.OmiSecureStore;
+    const job = Date.now() + '-' + Math.random();
+    let live = true, reading = false;
+    const stream = tail && native.streamCommand && native.commandTail;
+    const timer = stream ? setInterval(async () => {
+      if (reading) return;
+      reading = true;
+      try {
+        const value = await native.commandTail(job);
+        if (live && value) tail?.(value);
+      } catch { /* Final result is returned independently. */ }
+      finally { reading = false; }
+    }, 220) : undefined;
+    try {
+      const result = await (stream ? native.streamCommand(activeWorkspace, command, job) : run(activeWorkspace, command));
+      return [result.output, result.timedOut ? 'Timed out after 180 seconds' : 'Exit code ' + result.exitCode].filter(Boolean).join('\n');
+    } finally {
+      live = false;
+      if (timer !== undefined) clearInterval(timer);
+    }
   };
 
   const setAccess = (value: ComputerAccessMode, mini = false) => {
@@ -1632,6 +1669,15 @@ function OmiApp() {
       case 'stopTask':stopMessage();break;
       case 'progress':
         if (command.id && command.id === pendingReply.current?.id && command.text) setWorkingLabel(command.text, command);
+        break;
+      case 'miniShown': setMiniVisible(true); break;
+      case 'desktopSettings': nav('settings'); break;
+      case 'desktopCode': nav('home'); setPanel('Code'); break;
+      case 'desktopNew':
+      case 'desktopRecent':
+        if (!historyReady || pendingReply.current || approvalResolver.current || dictation.current) return;
+        if (command.action === 'desktopNew') startNewTask();
+        else if (command.chat && tasks.includes(command.chat) && !archivedTasks.includes(command.chat)) openTask(command.chat);
         break;
       case 'miniHidden':
         setMiniVisible(false);
@@ -1718,17 +1764,6 @@ function OmiApp() {
     }}>
       <WelcomeAnimation/>
       <StatusBar barStyle={resolvedTheme === 'light'||resolvedTheme==='white' ? 'dark-content' : 'light-content'} />
-      {approvalPrompt && !approvalPrompt.mini && <View style={styles.approvalBackdrop} accessibilityViewIsModal>
-          <View style={styles.approvalDialog} accessibilityViewIsModal>
-            <Text style={styles.approvalEyebrow}>OMI PERMISSION</Text>
-            <Text style={styles.approvalTitle}>{approvalPrompt?.title}</Text>
-            <Text style={styles.approvalMessage}>{approvalPrompt?.message}</Text>
-            <View style={styles.approvalActions}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Cancel permission" style={styles.approvalCancel} onPress={() => finishConfirmation(false)}><Text style={styles.approvalCancelText}>Cancel</Text></Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel="Allow permission" style={styles.approvalAllow} onPress={() => finishConfirmation(true)}><Text style={styles.approvalAllowText}>{approvalPrompt?.action}</Text></Pressable>
-            </View>
-          </View>
-        </View>}
       {drawer && <Pressable accessibilityLabel="Dismiss sidebar" style={styles.drawerScrim}
         onPress={() => { setNarrowSidebarOpen(false); closeSearch(); }} />}
       <Sidebar screen={screen} rail={rail} compact={compactSidebar || layoutName==='Console'} overlay={drawer}
@@ -1737,7 +1772,7 @@ function OmiApp() {
         onCreate={name=>{const next=addFolder(historyRef.current,name); if(next===historyRef.current)return false; updateHistory(()=>next);setFolder(name.trim());return true;}}
         onMove={(task,name)=>{setUndo({task,previous:history.membership?.[task]}); updateHistory(current=>moveChat(current,task,name));if(task===selectedTask)setFolder(name);}}
         onUndo={undo?()=>{if(tasks.includes(undo.task)){updateHistory(current=>moveChat(current,undo.task,undo.previous));if(undo.task===selectedTask)setFolder(undo.previous);}setUndo(undefined);}:undefined}
-        files={fileResults} onFile={path=>{nav('home');setPreviewPath(path);setPanel('Files');}}
+        files={fileResults} onFile={path=>{nav('home');setPreviewPath(path);setPanel('Code');}}
         onPlugins={()=>{setSettingsTab('Plugins');nav('settings');}}
         onWorkspace={()=>{nav('home');setMenu('branch');}}
         mascot={miniMascot} tasks={filteredTasks} selectedTask={selectedTask} runningTask={respondingTask}
@@ -1745,6 +1780,7 @@ function OmiApp() {
         onSearch={openSearch} onCloseSearch={closeSearch} onToggle={() => {
           closeSearch();
           if (narrowWindow) setNarrowSidebarOpen(!drawer);
+          else if(coding)setCodeSidebar(!codeSidebar);
           else setCollapsed(!collapsed);
         }}
         onNew={startNewTask} onTask={openTask} onScreen={nav} onMini={chooseAvatar} onProfile={toggleProfileMenu} />
@@ -1811,7 +1847,32 @@ function OmiApp() {
           setMenu(null);
         }} />}
 
-        {screen === 'settings' ? (
+        {codeRoots.map(root=><View key={root} pointerEvents={approvalPrompt ? "none" : "auto"} style={{flex:1,minHeight:0,display:coding&&root===activeWorkspace?'flex':'none'}}>
+          <CodeDesk saveRef={coding&&root===activeWorkspace&&!approvalPrompt&&!searchOpen?saveEditor:undefined} workspace={root} choose={pickWorkspace} previewPath={coding&&root===activeWorkspace?previewPath:''}
+            consume={()=>setPreviewPath('')} confirm={requestConfirmation} codeApproval={codeApproval} toggleAccess={()=>setAccess(computerAccessMode==='full-access'?'ask-every-time':'full-access')} fullAccess={computerAccessMode==='full-access'} run={runWorkspaceCommand}
+            activity={steps.map(step=>typeof step==='string'?step:step.label)}
+            dirty={value=>{if(value)dirtyRoots.current.add(root);else dirtyRoots.current.delete(root);
+              NativeModules.OmiSecureStore?.setCodeDirty?.(dirtyRoots.current.size>0)}}
+            model={model}
+            models={[...(localCode?[{id:'apple-on-device',label:'Apple · On device'}]:[]),...providers.filter(v=>!v.disabled).map(v=>({id:v.id,label:v.label+' · '+(v.model||'default')}))]}
+            ask={async(question,context,id,files,history)=>{
+              const apple=id==='apple-on-device';
+              const provider=providers.find(item=>item.id===(id||defaultProviderId)&&!item.disabled);
+              if(!apple&&!provider)throw Error('Select a model in Settings → Models.');
+              if(context.length>24000)throw Error('File too large to attach. Paste the relevant lines instead.');
+              if(files.some(f=>f.kind==='image')&&(apple||provider?.kind!=='OpenCode CLI'))throw Error('Select OpenCode CLI with a vision model to send images in Code.');
+              if(!await codeApproval(apple?'Generate code on this Mac?':'Run '+provider!.label+' in Code mode?',
+                (apple?'Apple Intelligence will use the supplied text locally.':'The agent can read and edit files and run commands in '+root+'. Data may leave this Mac and provider charges may apply.')+
+                (context?' Includes unsaved editor content.':'')+(files.length?' Selected files: '+files.map(f=>f.name).join(', '):''),{all:false})) throw Error('Cancelled. Omi did not run the request.');
+              const items:AttachmentContent[]=files.length?await NativeModules.OmiSecureStore.readAttachments(files.map(f=>f.path)):[];
+              if(items.length!==files.length)throw Error('Some attachments could not be read.');
+              const content=question+(context?'\n\nSource file for reference only:\n'+context:'')+items.filter(f=>f.text).map(f=>'\n\n'+f.name+'\n'+f.text).join('');
+              const turns:ChatTurn[]=[...history,{role:'user',text:content}];
+              if(apple)return NativeModules.OmiSecureStore.localCode(turns.map(t=>t.role+': '+t.text).join('\n'));
+              return askProvider(provider!,turns,root,'Code',items,undefined,'ide-'+Date.now()+'-'+Math.random());
+            }}/>
+        </View>)}
+        {coding ? null : screen === 'settings' ? (
           <SettingsScreen
             layoutName={layoutName} onLayoutName={name=>{
               setLayoutName(name);
@@ -2050,17 +2111,36 @@ function OmiApp() {
                 {windowHeight > 430 && <Text style={styles.disclaimer}>Omi can make mistakes. Review important changes.</Text>}
               </View>
             ) : (
-              <PanelScreen
-                previewPath={previewPath} panel={panel}
-                workspace={activeWorkspace}
-                onChooseWorkspace={pickWorkspace}
-                onRunCommand={runWorkspaceCommand}
+              <BrowserPreviewPanel
                 onOpenUrl={(url, browser) => openComputerTarget({ target: browser, url })}
               />
             )}
           </View>
         )}
       </View>
+      {approvalPrompt && !approvalPrompt.mini && <View key={approvalPrompt.id} style={styles.approvalBackdrop} accessibilityViewIsModal>
+          <View style={styles.approvalDialog} accessibilityViewIsModal>
+            <Text style={styles.approvalEyebrow}>{approvalPrompt.scope?'OMI CODE · TASK ACCESS':'OMI PERMISSION'}</Text>
+            <Text style={styles.approvalTitle}>{approvalPrompt?.title}</Text>
+            <ScrollView style={{maxHeight:240,flexShrink:1}}><Text selectable style={styles.approvalMessage}>{approvalPrompt?.message}</Text></ScrollView>
+            {approvalPrompt.scope&&<Text style={styles.approvalMessage}>Approve All covers this task only, including any saves and runs. Full Access applies to future Omi tasks until changed in Settings.</Text>}
+            <View style={[styles.approvalActions,{flexWrap:'wrap'}]}>
+              {approvalPrompt.scope&&<>
+              <Pressable accessibilityRole="button" accessibilityLabel="Full Access" style={styles.approvalCancel} onPress={()=>{
+                setApprovalPrompt({...approvalPrompt,id:++approvalId.current,scope:undefined,title:'Enable Full Access?',message:'Omi will skip its own approval prompts for supported actions across projects, including generated code and terminal commands outside this folder. macOS permissions still apply. Change this in Settings.',action:'Enable Full Access'});
+                const resolve=approvalResolver.current;
+                approvalResolver.current=allowed=>{
+                  if(allowed){currentAccess.current='full-access';setComputerAccessMode('full-access');savePreference('computerAccessMode','full-access')}
+                  resolve?.(allowed);
+                }
+              }}><Text style={styles.approvalCancelText}>Full Access</Text></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Approve All" style={styles.approvalCancel} onPress={()=>{if(approvalPrompt.scope)approvalPrompt.scope.all=true;finishConfirmation(true)}}><Text style={styles.approvalCancelText}>Approve All</Text></Pressable>
+              </>}
+              <Pressable accessibilityRole="button" accessibilityLabel="Cancel permission" style={styles.approvalCancel} onPress={() => finishConfirmation(false)}><Text style={styles.approvalCancelText}>Cancel</Text></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Allow permission" style={styles.approvalAllow} onPress={() => finishConfirmation(true)}><Text style={styles.approvalAllowText}>{approvalPrompt?.action}</Text></Pressable>
+            </View>
+          </View>
+        </View>}
     </View>
     </DesktopTheme.Provider>
   );
@@ -2534,109 +2614,6 @@ function AccessChoices({ value, onChange }: { value: ComputerAccessMode; onChang
   </View>;
 }
 
-type WorkspaceEntry = { name: string; path: string; isDirectory: boolean; size: number };
-
-function PanelScreen({ previewPath,panel, workspace, onChooseWorkspace, onRunCommand, onOpenUrl }: { previewPath:string;
-  panel: Panel; workspace: string; onChooseWorkspace: () => void;
-  onRunCommand: (command: string) => Promise<string>; onOpenUrl: (url: string, browser: 'Google Chrome' | 'Safari') => Promise<string>;
-}) {
-  if (panel === 'Files') return <WorkspaceFilesPanel previewPath={previewPath} workspace={workspace} onChooseWorkspace={onChooseWorkspace} />;
-  if (panel === 'Terminal') return <WorkspaceTerminalPanel workspace={workspace} onChooseWorkspace={onChooseWorkspace} onRunCommand={onRunCommand} />;
-  if (panel === 'Browser') return <BrowserPreviewPanel onOpenUrl={onOpenUrl} />;
-  const config: Record<Exclude<Panel, 'Chat'>, { icon: string; title: string; copy: string }> = {
-    Activity: { icon: '◷', title: 'Activity will appear here', copy: 'Omi’s work sessions, approvals, and updates will be collected in this view.' },
-    Files: { icon: '▤', title: 'Workspace files', copy: 'Choose a local project folder to browse its files with Omi.' },
-    Terminal: { icon: '>_', title: 'Terminal', copy: 'Run a command in the selected project folder.' },
-    Browser: { icon: '◎', title: 'Browser preview', copy: 'Preview a local development server in Chrome or Safari.' },
-  };
-  const item = config[panel as Exclude<Panel, 'Chat'>];
-  return <View style={styles.emptyPanel}><Text style={styles.emptyPanelIcon}>{item.icon}</Text><Text style={styles.emptyPanelTitle}>{item.title}</Text><Text style={styles.emptyPanelCopy}>{item.copy}</Text></View>;
-}
-
-function WorkspaceFilesPanel({ previewPath,workspace, onChooseWorkspace }: { previewPath:string;workspace: string; onChooseWorkspace: () => void }) {
-  const [relativePath, setRelativePath] = useState('');
-  const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
-  const [selected, setSelected] = useState<{ name: string; content: string } | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    setSelected(null);
-    setRelativePath(previewPath.split('/').slice(0,-1).join('/'));
-    if(!previewPath)return;
-    let active=true;
-    NativeModules.OmiSecureStore?.readWorkspaceFile?.(workspace,previewPath).then((content:string)=>{
-      if(active)setSelected({name:previewPath,content});
-    }).catch(()=>{if(active)setError('Could not preview this file.');});
-    return ()=>{active=false;};
-  }, [workspace,previewPath]);
-  useEffect(() => {
-    if (!workspace) { setEntries([]); return; }
-    let active = true;
-    setLoading(true); setError('');
-    NativeModules.OmiSecureStore?.listWorkspaceFiles?.(workspace, relativePath)
-      .then((items: WorkspaceEntry[]) => { if (active) setEntries(items); })
-      .catch((failure: Error) => { if (active) setError(failure.message || 'Could not load this folder.'); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [workspace, relativePath]);
-  const openEntry = async (entry: WorkspaceEntry) => {
-    if (entry.isDirectory) { setRelativePath(entry.path); setSelected(null); return; }
-    setLoading(true); setError('');
-    try {
-      const content = await NativeModules.OmiSecureStore?.readWorkspaceFile?.(workspace, entry.path);
-      if (typeof content !== 'string') throw new Error('This file could not be previewed.');
-      setSelected({ name: entry.path, content });
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not preview this file.'); }
-    finally { setLoading(false); }
-  };
-  if (!workspace) return <View style={styles.panelEmpty}><Text style={styles.panelTitle}>Choose a workspace</Text><Text style={styles.panelCopy}>Omi will show project files here. Hidden folders, dependencies, and build output are left out of the list.</Text><Pressable accessibilityRole="button" style={styles.panelButton} onPress={onChooseWorkspace}><Text style={styles.panelButtonText}>Choose folder…</Text></Pressable></View>;
-  return <View style={styles.workspacePanel}>
-    <View style={styles.panelToolbar}>
-      <Text numberOfLines={1} style={styles.panelPath}>{workspace.split('/').filter(Boolean).pop()}{relativePath ? ` / ${relativePath}` : ''}</Text>
-      {relativePath ? <Pressable accessibilityRole="button" onPress={() => setRelativePath(relativePath.split('/').slice(0, -1).join('/'))}><Text style={styles.panelToolbarAction}>Up a folder</Text></Pressable> : null}
-      {selected ? <Pressable accessibilityRole="button" onPress={() => setSelected(null)}><Text style={styles.panelToolbarAction}>File list</Text></Pressable> : null}
-    </View>
-    {loading && <View style={styles.panelStatus}><ActivityIndicator size="small" color={COLORS.accent} /><Text style={styles.panelCopy}>Loading…</Text></View>}
-    {!!error && <Text accessibilityLiveRegion="polite" style={styles.panelError}>{error}</Text>}
-    {selected ? <ScrollView style={styles.filePreview} contentContainerStyle={styles.filePreviewContent}>
-      <Text selectable style={styles.filePreviewName}>{selected.name}</Text>
-      <Text selectable style={styles.filePreviewText}>{selected.content}</Text>
-    </ScrollView> : <ScrollView style={styles.fileList} contentContainerStyle={styles.fileListContent}>
-      {entries.map(entry => <Pressable key={entry.path} accessibilityRole="button" onPress={() => { void openEntry(entry); }} style={({ pressed }) => [styles.fileRow, pressed && styles.pressed]}>
-        <Text style={styles.fileIcon}>{entry.isDirectory ? '▸' : '·'}</Text>
-        <Text numberOfLines={1} style={styles.fileName}>{entry.name}</Text>
-        {!entry.isDirectory && <Text style={styles.fileSize}>{entry.size > 0 ? `${Math.ceil(entry.size / 1024)} KB` : ''}</Text>}
-      </Pressable>)}
-      {!entries.length && !loading && <Text style={styles.panelCopy}>This folder is empty.</Text>}
-    </ScrollView>}
-  </View>;
-}
-
-function WorkspaceTerminalPanel({ workspace, onChooseWorkspace, onRunCommand }: {
-  workspace: string; onChooseWorkspace: () => void; onRunCommand: (command: string) => Promise<string>;
-}) {
-  const [command, setCommand] = useState('');
-  const [output, setOutput] = useState('');
-  const [busy, setBusy] = useState(false);
-  const run = async () => {
-    const value = command.trim();
-    if (!value || busy) return;
-    setBusy(true); setOutput(`$ ${value}\nRunning…`);
-    try { setOutput(`$ ${value}\n${await onRunCommand(value)}`); }
-    catch (failure) { setOutput(`$ ${value}\n${failure instanceof Error ? failure.message : 'Command failed.'}`); }
-    finally { setBusy(false); }
-  };
-  if (!workspace) return <View style={styles.panelEmpty}><Text style={styles.panelTitle}>Choose a workspace</Text><Text style={styles.panelCopy}>Commands will run with this project as the working directory. Omi asks before running each command.</Text><Pressable accessibilityRole="button" style={styles.panelButton} onPress={onChooseWorkspace}><Text style={styles.panelButtonText}>Choose folder…</Text></Pressable></View>;
-  return <View style={styles.workspacePanel}>
-    <View style={styles.panelToolbar}><Text numberOfLines={1} style={styles.panelPath}>{workspace}</Text><Text style={styles.panelCopy}>zsh · approval required</Text></View>
-    <ScrollView style={styles.terminalOutput} contentContainerStyle={styles.terminalOutputContent}><Text selectable style={styles.terminalText}>{output || 'Build, run, and debug commands in this workspace. For example: npm run build'}</Text></ScrollView>
-    <View style={styles.terminalInputRow}>
-      <TextInput accessibilityLabel="Terminal command" value={command} onChangeText={setCommand} onSubmitEditing={() => { void run(); }} returnKeyType="go" autoCapitalize="none" autoCorrect={false} placeholder="Enter a command…" placeholderTextColor={COLORS.secondary} style={styles.terminalInput} />
-      <Pressable accessibilityRole="button" accessibilityLabel="Run terminal command" disabled={busy || !command.trim()} onPress={() => { void run(); }} style={[styles.panelButton, (busy || !command.trim()) && styles.panelButtonDisabled]}><Text style={styles.panelButtonText}>{busy ? 'Running…' : 'Run'}</Text></Pressable>
-    </View>
-  </View>;
-}
-
 function BrowserPreviewPanel({ onOpenUrl }: { onOpenUrl: (url: string, browser: 'Google Chrome' | 'Safari') => Promise<string> }) {
   const [url, setUrl] = useState('http://localhost:3000');
   const [browser, setBrowser] = useState<'Google Chrome' | 'Safari'>('Google Chrome');
@@ -2882,9 +2859,9 @@ function SettingsScreen({ layoutName,onLayoutName,accent,copyProject,onCopyProje
   const p = usePalette();
   const [dictationShortcut, setDictationShortcut] = useState('Fn');
   const [capturingDictationShortcut, setCapturingDictationShortcut] = useState(false);
-  const [miniFlags,setMiniFlags]=useState<Record<string,boolean>>({miniWalk:true});
+  const [miniFlags,setMiniFlags]=useState<Record<string,boolean>>({miniWalk:false});
   useEffect(()=>{
-    for(const key of ['pinMini','previewMini','miniWalk'])NativeModules.OmiSecureStore?.getPreference?.(key).then((v:string)=>setMiniFlags(prev=>({...prev,[key]:key==='miniWalk'?v!=='false':v==='true'}))).catch(()=>{});
+    for(const key of ['pinMini','previewMini','miniWalk'])NativeModules.OmiSecureStore?.getPreference?.(key).then((v:string)=>setMiniFlags(prev=>({...prev,[key]:v==='true'}))).catch(()=>{});
   },[]);
   const [hindi,setHindi]=useState(false);
   useEffect(()=>{NativeModules.OmiSecureStore?.getPreference?.('speechLocale').then((locale:string)=>setHindi(locale==='hi-IN')).catch(()=>{});},[]);

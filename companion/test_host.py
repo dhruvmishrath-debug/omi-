@@ -41,6 +41,32 @@ class HostTest(unittest.TestCase):
         with urlopen(request) as response:
             return json.load(response)
 
+    def test_local_model_selection(self):
+        with patch.object(API, "installed_models", return_value=["local:test"]):
+            self.assertEqual(self.request("/api/models", self.host.key)["models"], ["local:test"])
+            with self.assertRaises(HTTPError):
+                self.request("/api/models", self.host.key, {"model":"unavailable"})
+            self.assertEqual(self.host.model, "test-model")
+            self.request("/api/models", self.host.key, {"model":"local:test"})
+            self.assertEqual(self.host.model, "local:test")
+
+    def test_source_classification_and_legacy(self):
+        with patch.object(self.host, "model_reply", return_value="ok"):
+            self.request("/api/chat", self.host.key, {"prompt":"Desktop","origin":"computer"})
+            self.host.chat(None, "Phone", origin="phone")
+            self.host.chat("Phone", "Follow up", origin="computer")
+        chats = self.host.history()["conversations"]
+        self.assertEqual(chats["Desktop"][0]["origin"], "computer")
+        self.assertEqual(chats["Phone"][0]["origin"], "phone")
+        self.assertNotIn("origin", chats["Existing"][0])
+
+    def test_bad_history_preserved(self):
+        self.host.data_file.write_text("{bad")
+        with patch.object(self.host, "model_reply", return_value="ok"):
+            with self.assertRaisesRegex(ValueError,"preserved"):
+                self.host.chat(None, "Hello")
+        self.assertEqual(self.host.data_file.read_text(), "{bad")
+
     def test_authentication_and_existing_history(self):
         for key in (None, "wrong"):
             with self.assertRaises(HTTPError) as error:

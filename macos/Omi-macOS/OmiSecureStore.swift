@@ -1,4 +1,5 @@
 import Foundation
+import FoundationModels
 import Security
 import React
 import AppKit
@@ -901,6 +902,7 @@ class OmiSecureStore: NSObject {
   func setMiniVisible(_ visible: Bool, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
       guard let window = NSApp.windows.first(where: { $0.title == "Omi mini" }) else { resolve(false); return }
+      UserDefaults.standard.set(!visible,forKey:"omi.miniHidden")
       if visible { window.orderFrontRegardless() } else { window.orderOut(nil) }
       resolve(true)
     }
@@ -1058,6 +1060,163 @@ class OmiSecureStore: NSObject {
     }
   }
 
+  @objc(checkSource:ext:resolver:rejecter:)
+  func checkSource(_ source: String, ext: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global(qos:.utility).async {
+      guard source.utf8.count <= 100000, ["py","js","cjs","mjs"].contains(ext) else { resolve("");return }
+      let py = ext == "py"
+      let candidates = py ? ["/opt/homebrew/bin/python3","/usr/local/bin/python3"] : ["/opt/homebrew/bin/node","/usr/local/bin/node"]
+      guard let path = candidates.first(where:{FileManager.default.isExecutableFile(atPath:$0)}) else { resolve("");return }
+      let proc = Process()
+      proc.executableURL = URL(fileURLWithPath:path)
+      proc.currentDirectoryURL = FileManager.default.temporaryDirectory
+      proc.environment = ["PATH":"/usr/bin:/bin","LANG":"en_US.UTF-8"]
+      proc.arguments = py ? ["-I","-S","-c","import ast,sys; ast.parse(sys.stdin.read())"] : ["--check",ext == "cjs" ? "--input-type=commonjs" : "--input-type=module","-"]
+      let input = Pipe(), output = Pipe()
+      proc.standardInput = input
+      proc.standardError = output
+      proc.standardOutput = FileHandle.nullDevice
+      do {
+        try proc.run()
+        DispatchQueue.global(qos:.utility).async {
+          try? input.fileHandleForWriting.write(contentsOf: Data(source.utf8))
+          try? input.fileHandleForWriting.close()
+        }
+        let message = String(decoding:output.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
+        proc.waitUntilExit()
+        let lines = message.components(separatedBy:"\n")
+        let problem = lines.last(where:{$0.contains("SyntaxError:") || $0.contains("IndentationError:") || $0.contains("TabError:")}) ?? ""
+        let loc = lines.last(where:{$0.contains("File \"<unknown>\", line") || $0.contains("[stdin]:") || $0.contains("[stdin:")}) ?? ""
+        resolve(problem.isEmpty ? "" : String((loc+" "+problem).prefix(180)))
+      } catch { resolve("") }
+    }
+  }
+
+  @objc(paintCode:ranges:)
+  func paintCode(_ source: String, ranges: [[NSNumber]]) {
+    DispatchQueue.main.async {
+      func paint(_ view: NSView) -> Bool {
+        if let editor = view as? NSTextView, !editor.isFieldEditor, !editor.isHiddenOrHasHiddenAncestor,
+           editor.string.utf16.elementsEqual(source.utf16), let layout = editor.layoutManager {
+          let count = source.utf16.count
+          layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location:0,length:count))
+          for token in ranges where token.count == 3 {
+            let start = token[0].intValue, end = token[1].intValue, rgb = token[2].intValue
+            guard start >= 0, end > start, end <= count else { continue }
+            let color = NSColor(srgbRed: CGFloat((rgb >> 16) & 255)/255, green: CGFloat((rgb >> 8) & 255)/255, blue: CGFloat(rgb & 255)/255, alpha:1)
+            layout.addTemporaryAttribute(.foregroundColor, value:color, forCharacterRange:NSRange(location:start,length:end-start))
+          }
+          if let scroll = editor.enclosingScrollView, !(scroll.verticalRulerView is OmiLineNumbers) {
+            editor.textContainer?.lineFragmentPadding = 38
+            let ruler = OmiLineNumbers(scrollView:scroll,orientation:.verticalRuler)
+            ruler.clientView = editor
+            ruler.ruleThickness = 42
+            scroll.verticalRulerView = ruler
+            scroll.hasVerticalRuler = true
+            scroll.rulersVisible = true
+          }
+          editor.enclosingScrollView?.verticalRulerView?.needsDisplay = true
+          editor.needsDisplay = true
+          return true
+        }
+        for child in view.subviews { if paint(child) { return true } }
+        return false
+      }
+      for window in NSApp.windows where window.title == "Omi" {
+        if let view = window.contentView { _ = paint(view) }
+      }
+    }
+  }
+
+  @objc(localCodeAvailable:rejecter:)
+  func localCodeAvailable(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    if #available(macOS 26, *) { resolve(SystemLanguageModel.default.isAvailable) } else { resolve(false) }
+  }
+
+  @objc(localCode:resolver:rejecter:)
+  func localCode(_ prompt: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    if #available(macOS 26, *), SystemLanguageModel.default.isAvailable {
+      Task {
+        do {
+          let session = LanguageModelSession(instructions: "You are Omi Code, a programming assistant. Return concise working code in fenced blocks. Explain changes briefly. You cannot access files or run commands.")
+          let response = try await session.respond(to: prompt)
+          resolve(response.content)
+        } catch { reject("local_code", "Try a shorter prompt or smaller selection. " + error.localizedDescription, error) }
+      }
+    } else { reject("local_code", "Apple Intelligence is unavailable on this Mac.", nil) }
+  }
+
+  @objc(readCodePage:path:page:resolver:rejecter:)
+  func readCodePage(_ workspace: String, path: String, page: Int, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        let file = try Self.workspaceFileURL(workspace, relativePath: path)
+        let info = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        let length = info.fileSize ?? 0, chunk = 65536
+        guard info.isRegularFile == true, page >= 0, page <= max(0,length-1)/chunk else { throw CocoaError(.fileReadUnknown) }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(page*chunk))
+        var data = try handle.read(upToCount: chunk+3) ?? Data()
+        while let first = data.first, first & 192 == 128 { data.removeFirst() }
+        let boundary = min(data.endIndex,chunk)
+        var end = boundary
+        while end < data.endIndex && data[end] & 192 == 128 { end += 1 }
+        guard let text = String(data:data.prefix(max(0,end-data.startIndex)), encoding:.utf8), !text.contains("\0") else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        resolve(["text":text,"pages":max(1,(length+chunk-1)/chunk)])
+      } catch { reject("code_page",error.localizedDescription,error) }
+    }
+  }
+
+  @objc(setCodeDirty:)
+  func setCodeDirty(_ dirty: Bool) {
+    DispatchQueue.main.async { OmiCodeWindow.inlineDirty = dirty }
+  }
+
+  @objc(saveCodeFile:path:original:text:resolver:rejecter:)
+  func saveCodeFile(_ workspace: String, path: String, original: String?, text: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      do {
+        let root = try Self.workspaceFileURL(workspace, relativePath: "")
+        let file = try Self.workspaceFileURL(workspace, relativePath: path)
+        try OmiCodeWindow.writeInline(root: root, file: file, path: path, original: original, text: text)
+        resolve(true)
+      } catch { reject("code_save", error.localizedDescription, error) }
+    }
+  }
+
+  @objc(editWorkspaceFile:relativePath:resolver:rejecter:)
+  func editWorkspaceFile(_ workspace: String, relativePath: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      do {
+        var path = relativePath
+        if path.isEmpty {
+          let alert = NSAlert()
+          alert.messageText = "New file in workspace root"
+          let field = NSTextField(frame: NSMakeRect(0,0,300,26))
+          field.placeholderString = "example.swift"
+          alert.accessoryView = field
+          alert.window.initialFirstResponder = field
+          alert.addButton(withTitle: "Create")
+          alert.addButton(withTitle: "Cancel")
+          guard alert.runModal() == .alertFirstButtonReturn else { resolve(false); return }
+          path = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+          let root = try Self.workspaceFileURL(workspace, relativePath: "")
+          try OmiCodeWindow.create(root, name: path)
+        }
+        let relativePath = path
+        try OmiCodeWindow.open {
+          let file = try Self.workspaceFileURL(workspace, relativePath: relativePath)
+          let root = try Self.workspaceFileURL(workspace, relativePath: "")
+          guard !relativePath.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
+                file.path == root.appendingPathComponent(relativePath).path else { throw CocoaError(.fileWriteNoPermission) }
+          return file
+        }
+        resolve(relativePath)
+      } catch { reject("editor_open", error.localizedDescription, error) }
+    }
+  }
+
   @objc(readWorkspaceFile:relativePath:resolver:rejecter:)
   func readWorkspaceFile(_ workspace: String, relativePath: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.global(qos: .userInitiated).async {
@@ -1065,7 +1224,7 @@ class OmiSecureStore: NSObject {
         let file = try Self.workspaceFileURL(workspace, relativePath: relativePath)
         let values = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard values.isRegularFile == true else { throw NSError(domain: "OmiWorkspace", code: 2, userInfo: [NSLocalizedDescriptionKey: "Choose a file to preview."]) }
-        guard (values.fileSize ?? 0) <= 512_000 else { throw NSError(domain: "OmiWorkspace", code: 3, userInfo: [NSLocalizedDescriptionKey: "This file is over 500 KB. Open it in your editor to inspect it."]) }
+        guard (values.fileSize ?? 0) <= 8_388_608 else { throw NSError(domain: "OmiWorkspace", code: 3, userInfo: [NSLocalizedDescriptionKey: "This file exceeds the 8 MiB editing limit. Use the paged viewer."]) }
         let content = try String(contentsOf: file, encoding: .utf8)
         resolve(content)
       } catch {
@@ -1076,6 +1235,70 @@ class OmiSecureStore: NSObject {
 
   @objc(runWorkspaceCommand:command:resolver:rejecter:)
   func runWorkspaceCommand(_ workspace: String, command: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    streamCommand(workspace, command: command, job: UUID().uuidString, resolver: resolve, rejecter: reject)
+  }
+
+  private let shellQueue = DispatchQueue(label:"omi.terminal.sessions")
+  private var liveShells: [String:OmiInteractiveShell] = [:]
+
+  @objc(openShell:resolver:rejecter:)
+  func openShell(_ workspace:String, resolver resolve:@escaping RCTPromiseResolveBlock, rejecter reject:@escaping RCTPromiseRejectBlock) {
+    shellQueue.async {
+      do {
+        let root = try Self.workspaceFileURL(workspace, relativePath:"")
+        let job = UUID().uuidString
+        let session = try OmiInteractiveShell(root)
+        self.liveShells[job] = session
+        resolve(job)
+      } catch { reject("shell_start", error.localizedDescription,error) }
+    }
+  }
+
+  @objc(shellIO:input:resolver:rejecter:)
+  func shellIO(_ job:String,input:String,resolver resolve:@escaping RCTPromiseResolveBlock,rejecter reject:@escaping RCTPromiseRejectBlock) {
+    shellQueue.async {
+      guard let session = self.liveShells[job] else {reject("shell_missing","Shell closed.",nil);return}
+      do {
+        if !input.isEmpty && session.process.isRunning {
+          try session.write(input)
+        }
+        let done = !session.process.isRunning
+        resolve(["done":done,"text":session.drain()])
+        if done { self.liveShells.removeValue(forKey:job) }
+      } catch {reject("shell_input",error.localizedDescription,error)}
+    }
+  }
+
+  @objc(closeShell:)
+  func closeShell(_ job:String) {
+    shellQueue.async { self.liveShells.removeValue(forKey:job)?.stop() }
+  }
+
+  @objc(systemTerminal:resolver:rejecter:)
+  func systemTerminal(_ workspace:String,resolver resolve:@escaping RCTPromiseResolveBlock,rejecter reject:@escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      do {
+        let root = try Self.workspaceFileURL(workspace,relativePath:"")
+        NSWorkspace.shared.open([root],withApplicationAt:URL(fileURLWithPath:"/System/Applications/Utilities/Terminal.app"),configuration:NSWorkspace.OpenConfiguration()) { _, error in
+          if let error {reject("terminal_open",error.localizedDescription,error)} else {resolve(true)}
+        }
+      } catch {reject("terminal_path",error.localizedDescription,error)}
+    }
+  }
+
+  private let commandJobs = NSMapTable<NSString, OmiWorkspaceCommandOutputBox>.strongToWeakObjects()
+  private let jobLock = NSLock()
+
+  @objc(commandTail:resolver:rejecter:)
+  func commandTail(_ job: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    jobLock.lock()
+    let box = commandJobs.object(forKey: job as NSString)
+    jobLock.unlock()
+    resolve(box?.text ?? "")
+  }
+
+  @objc(streamCommand:command:job:resolver:rejecter:)
+  func streamCommand(_ workspace: String, command: String, job: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, command.utf8.count <= 5_000 else {
       reject("workspace_command", "Enter a terminal command up to 5 KB.", nil)
       return
@@ -1099,9 +1322,21 @@ class OmiSecureStore: NSObject {
         process.standardError = pipe
         process.standardInput = FileHandle.nullDevice
         let outputBox = OmiWorkspaceCommandOutputBox()
+        self.jobLock.lock()
+        self.commandJobs.setObject(outputBox, forKey: job as NSString)
+        self.jobLock.unlock()
+        defer {
+          self.jobLock.lock()
+          self.commandJobs.removeObject(forKey: job as NSString)
+          self.jobLock.unlock()
+        }
         let outputRead = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .utility).async {
-          outputBox.data = pipe.fileHandleForReading.readDataToEndOfFile()
+          while true {
+            let block = pipe.fileHandleForReading.availableData
+            if block.isEmpty { break }
+            outputBox.append(block)
+          }
           outputRead.signal()
         }
         let finished = DispatchSemaphore(value: 0)
@@ -1113,9 +1348,7 @@ class OmiSecureStore: NSObject {
           _ = finished.wait(timeout: .now() + 3)
         }
         _ = outputRead.wait(timeout: .now() + 5)
-        let captured = outputBox.data
-        let text = String(data: captured.suffix(80_000), encoding: .utf8) ?? "Command output was not valid UTF-8."
-        resolve(["exitCode": process.terminationStatus, "timedOut": timedOut, "output": text])
+        resolve(["exitCode": timedOut ? -1 : process.terminationStatus, "timedOut": timedOut, "output": outputBox.text])
       } catch {
         reject("workspace_command", "Could not run the terminal command. \(error.localizedDescription)", error)
       }
@@ -1290,7 +1523,7 @@ class OmiSecureStore: NSObject {
       // EOF instead of a hang if the agent ever tries to prompt.
       process.standardInput = FileHandle.nullDevice
       do {
-        try Self.launchCodingProcess(process)
+        if progressID.hasPrefix("ide-") { try process.run() } else { try Self.launchCodingProcess(process) }
         defer { Self.clearCodingProcess(process) }
         // Drain stderr concurrently so a chatty agent cannot deadlock on a
         // full pipe buffer while stdout is being read.
@@ -1367,7 +1600,7 @@ class OmiSecureStore: NSObject {
       process.standardOutput = output
       process.standardError = output
       do {
-        try Self.launchCodingProcess(process)
+        if progressID.hasPrefix("ide-") { try process.run() } else { try Self.launchCodingProcess(process) }
         defer { Self.clearCodingProcess(process) }
         let raw = Self.readProgress(output, id: progressID, openCode: true)
         process.waitUntilExit()
@@ -2048,5 +2281,280 @@ private final class OmiMyAgentErrorBox: @unchecked Sendable {
 }
 
 private final class OmiWorkspaceCommandOutputBox: @unchecked Sendable {
-  var data = Data()
+  private let lock = NSLock()
+  private var data = Data()
+  private var clipped = false
+  func append(_ block: Data) {
+    lock.lock()
+    defer { lock.unlock() }
+    data.append(block)
+    if data.count > 40000 {
+      data.removeFirst(data.count - 40000)
+      clipped = true
+    }
+  }
+  var text: String {
+    lock.lock()
+    defer { lock.unlock() }
+    return (clipped ? "[Earlier output trimmed]\n" : "") + String(decoding: data, as: UTF8.self)
+  }
+}
+
+// Independent windows keep unsaved code alive while Chat and Terminal switch panels.
+final class OmiLineNumbers: NSRulerView {
+  private weak var indexedStorage: NSTextStorage?
+  private var lineStarts = [Int]()
+  @objc private func invalidateLines(_ note: Notification) {
+    if let storage = note.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) {
+      lineStarts.removeAll(keepingCapacity:true)
+      needsDisplay = true
+    }
+  }
+  private func firstVisibleNumber(_ text:NSTextView, _ offset:Int) -> Int {
+    guard let storage = text.textStorage else {return 1}
+    if indexedStorage !== storage {
+      NotificationCenter.default.removeObserver(self, name:NSTextStorage.didProcessEditingNotification, object:indexedStorage)
+      indexedStorage = storage
+      NotificationCenter.default.addObserver(self,selector:#selector(invalidateLines(_:)),name:NSTextStorage.didProcessEditingNotification,object:storage)
+      lineStarts.removeAll()
+    }
+    if lineStarts.isEmpty {
+      lineStarts.append(0)
+      for (index,unit) in storage.string.utf16.enumerated() where unit == 10 { lineStarts.append(index+1) }
+    }
+    var low=0, high=lineStarts.count
+    while low<high {
+      let mid=(low+high)/2
+      if lineStarts[mid]<offset {low=mid+1} else {high=mid}
+    }
+    return low+1
+  }
+
+  override func drawHashMarksAndLabels(in rect: NSRect) {
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSBezierPath(rect: bounds).addClip()
+    guard let text = clientView as? NSTextView, let layout = text.layoutManager, let container = text.textContainer else { return }
+    let glyphs = layout.glyphRange(forBoundingRect:text.visibleRect,in:container)
+    let source = text.string as NSString
+    var glyph = glyphs.location
+    guard glyph < NSMaxRange(glyphs) else { return }
+    let first = layout.characterIndexForGlyph(at:glyph)
+    var number = firstVisibleNumber(text,first)
+    while glyph < NSMaxRange(glyphs) {
+      var range = NSRange()
+      let line = layout.lineFragmentRect(forGlyphAt:glyph,effectiveRange:&range)
+      let start = layout.characterIndexForGlyph(at:glyph)
+      if start == 0 || source.character(at:start-1) == 10 {
+        let pos = convert(NSPoint(x:0,y:line.minY+text.textContainerOrigin.y),from:text)
+        let label = String(number) as NSString
+        if pos.y + 16 > bounds.maxY { break }
+        label.draw(at:NSPoint(x:ruleThickness-9-CGFloat(label.length)*7,y:pos.y+2),withAttributes:[.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.regular),.foregroundColor:NSColor.secondaryLabelColor])
+        number += 1
+      }
+      glyph = max(glyph+1,NSMaxRange(range))
+    }
+  }
+}
+
+final class OmiCodeWindow: NSWindowController, NSWindowDelegate, NSTextViewDelegate {
+  private static var editors: [URL: OmiCodeWindow] = [:]
+  private let editor = NSTextView()
+  private let status = NSTextField(labelWithString: "")
+  private var original = Data()
+  private var target: URL!
+  private var validate: (() throws -> URL)!
+
+  static var inlineDirty = false
+  static func writeInline(root: URL, file: URL, path: String, original: String?, text: String) throws {
+    let parts = path.components(separatedBy: "/")
+    guard !parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") || $0.contains(":") || $0.rangeOfCharacter(from: .controlCharacters) != nil }),
+          file.path == root.appendingPathComponent(path).path, text.utf8.count <= 8_388_608, !text.contains("\0") else { throw CocoaError(.fileWriteNoPermission) }
+    if let original {
+      let info = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+      guard info.isRegularFile == true, (info.fileSize ?? Int.max) <= 8_388_608, try Data(contentsOf: file) == Data(original.utf8) else {
+        throw NSError(domain: "OmiCode", code: 2, userInfo:[NSLocalizedDescriptionKey:"File changed on disk. Copy your edits before reloading."])
+      }
+      try Data(text.utf8).write(to: file, options: .atomic)
+    } else {
+      try Data(text.utf8).write(to: file, options: .withoutOverwriting)
+    }
+  }
+
+  static func confirmQuit() -> Bool {
+    if inlineDirty {
+      let alert = NSAlert()
+      alert.messageText = "Quit and discard unsaved Omi Code edits?"
+      alert.addButton(withTitle: "Cancel")
+      alert.addButton(withTitle: "Discard and Quit")
+      if alert.runModal() != .alertSecondButtonReturn { return false }
+    }
+    for controller in Array(editors.values) {
+      if let win = controller.window, win.isDocumentEdited {
+        controller.showWindow(nil)
+        if !controller.windowShouldClose(win) { return false }
+      }
+    }
+    return true
+  }
+
+  static func create(_ root: URL, name: String) throws {
+    guard !name.isEmpty, name.utf8.count <= 240, !name.hasPrefix("."),
+          !name.contains("/"), !name.contains(":"), name.rangeOfCharacter(from: .controlCharacters) == nil else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    try Data().write(to: root.appendingPathComponent(name), options: .withoutOverwriting)
+  }
+
+  static func open(_ locate: @escaping () throws -> URL) throws {
+    let file = try locate()
+    if let current = editors[file] { current.showWindow(nil); return }
+    let values = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+    guard values.isRegularFile == true, (values.fileSize ?? Int.max) <= 512000 else { throw CocoaError(.fileReadTooLarge) }
+    let bytes = try Data(contentsOf: file)
+    guard let source = String(data: bytes, encoding: .utf8), !source.contains("\0") else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+    let win = NSWindow(contentRect: NSMakeRect(0,0,860,610), styleMask: [.titled,.closable,.resizable,.miniaturizable], backing: .buffered, defer: false)
+    win.isReleasedWhenClosed = false
+    let controller = OmiCodeWindow(window: win)
+    controller.target = file
+    controller.original = bytes
+    controller.validate = locate
+    editors[file] = controller
+    controller.configure(win, source)
+  }
+
+  private func configure(_ win: NSWindow, _ source: String) {
+    win.delegate = self
+    win.title = "Omi Code — " + target.lastPathComponent
+    win.minSize = NSSize(width: 480,height: 320)
+    let save = NSButton(title: "Save", target: self, action: #selector(saveCode))
+    save.keyEquivalent = "s"
+    save.keyEquivalentModifierMask = .command
+    let find = NSButton(title: "Find", target: self, action: #selector(findCode))
+    find.keyEquivalent = "f"
+    find.keyEquivalentModifierMask = .command
+    let bar = NSStackView(views: [status,find,save])
+    bar.spacing = 12
+    let scroll = NSScrollView()
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    editor.isRichText = false
+    editor.allowsUndo = true
+    editor.usesFindBar = true
+    editor.isAutomaticQuoteSubstitutionEnabled = false
+    editor.isAutomaticDashSubstitutionEnabled = false
+    editor.isAutomaticTextReplacementEnabled = false
+    editor.isAutomaticSpellingCorrectionEnabled = false
+    editor.isContinuousSpellCheckingEnabled = false
+    editor.isAutomaticLinkDetectionEnabled = false
+    editor.isVerticallyResizable = true
+    editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude,height: CGFloat.greatestFiniteMagnitude)
+    editor.autoresizingMask = [.width]
+    editor.textContainer?.widthTracksTextView = true
+    editor.textContainerInset = NSSize(width: 16,height: 16)
+    editor.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+    editor.string = source
+    editor.delegate = self
+    editor.setAccessibilityLabel("Code editor")
+    scroll.documentView = editor
+    let root = win.contentView!
+    for v in [bar as NSView,scroll] { root.addSubview(v); v.translatesAutoresizingMaskIntoConstraints = false }
+    NSLayoutConstraint.activate([
+      bar.topAnchor.constraint(equalTo: root.topAnchor,constant: 10),
+      bar.leadingAnchor.constraint(equalTo: root.leadingAnchor,constant: 16),
+      bar.trailingAnchor.constraint(equalTo: root.trailingAnchor,constant: -16),
+      scroll.topAnchor.constraint(equalTo: bar.bottomAnchor,constant: 10),
+      scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+      scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+    ])
+    root.layoutSubtreeIfNeeded()
+    editor.frame.size.width = scroll.contentSize.width
+    editor.sizeToFit()
+    updateStatus()
+    win.center()
+    showWindow(nil)
+    win.makeFirstResponder(editor)
+  }
+
+  private func updateStatus() {
+    let dirty = Data(editor.string.utf8) != original
+    window?.isDocumentEdited = dirty
+    status.stringValue = target.pathExtension.uppercased() + "   ·   UTF-8   ·   " + (dirty ? "Unsaved changes" : "Saved")
+  }
+  func textDidChange(_ notification: Notification) { updateStatus() }
+  @objc private func findCode() {
+    let item = NSMenuItem()
+    item.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
+    editor.performFindPanelAction(item)
+  }
+  @objc private func saveCode() {
+    do { try writeChanges() } catch { NSAlert(error: error).runModal() }
+  }
+  private func writeChanges() throws {
+      let data = Data(editor.string.utf8)
+      guard data.count <= 512000 else { throw CocoaError(.fileReadTooLarge) }
+      guard try validate() == target, try Data(contentsOf: target) == original else {
+        throw NSError(domain: "OmiCode", code: 1, userInfo: [NSLocalizedDescriptionKey: "This file changed on disk. Copy your edits before reopening it."])
+      }
+      try data.write(to: target, options: .atomic)
+      original = data
+      updateStatus()
+  }
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    if !sender.isDocumentEdited { return true }
+    let alert = NSAlert()
+    alert.messageText = "Save changes to " + target.lastPathComponent + "?"
+    for title in ["Save","Cancel","Discard"] { alert.addButton(withTitle: title) }
+    switch alert.runModal() {
+    case .alertFirstButtonReturn: saveCode(); return !sender.isDocumentEdited
+    case .alertThirdButtonReturn: return true
+    default: return false
+    }
+  }
+  func windowWillClose(_ notification: Notification) { Self.editors.removeValue(forKey: target) }
+}
+
+private final class OmiInteractiveShell: @unchecked Sendable {
+  let process = Process()
+  private let keyboard = Pipe(), output = Pipe(), lock = NSLock()
+  private var pending = Data()
+  init(_ root:URL) throws {
+    process.currentDirectoryURL = root
+    process.executableURL = URL(fileURLWithPath:"/usr/bin/script")
+    process.arguments = ["-q","/dev/null","/bin/zsh","-fi"]
+    process.environment = ["HOME":NSHomeDirectory(),"USER":NSUserName(),"SHELL":"/bin/zsh","PATH":"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin","TERM":"dumb","LANG":"en_US.UTF-8","PS1":"%1~ %% ","PROMPT_EOL_MARK":""]
+    process.standardInput = keyboard
+    process.standardOutput = output
+    process.standardError = output
+    output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+      let block = handle.availableData
+      guard let self, !block.isEmpty else { handle.readabilityHandler=nil;return }
+      self.lock.lock()
+      self.pending.append(block)
+      if self.pending.count > 65536 {self.pending.removeFirst(self.pending.count-65536)}
+      self.lock.unlock()
+    }
+    try process.run()
+  }
+  func write(_ text:String) throws {
+    guard text.utf8.count <= 4096 else {throw CocoaError(.fileWriteOutOfSpace)}
+    try keyboard.fileHandleForWriting.write(contentsOf:Data(text.utf8))
+  }
+  func drain()->String {
+    lock.lock()
+    defer {lock.unlock()}
+    var end = pending.count
+    while end>0 && end>pending.count-4 && String(data:pending.prefix(end),encoding:.utf8)==nil {end-=1}
+    if end<=pending.count-4 {end=pending.count}
+    let text=String(decoding:pending.prefix(end),as:UTF8.self)
+    pending.removeFirst(end)
+    return text
+  }
+  func stop(){
+    output.fileHandleForReading.readabilityHandler=nil
+    try? keyboard.fileHandleForWriting.close()
+    if process.isRunning {process.terminate()}
+  }
+  deinit {stop()}
 }

@@ -9,7 +9,7 @@ import {
 import {OmiIcon, type OmiIconName} from './OmiIcon';
 
 export type Screen = 'home' | 'history' | 'library' | 'images' | 'automations' | 'settings';
-export type Panel = 'Chat' | 'Activity' | 'Files' | 'Terminal' | 'Browser';
+export type Panel = 'Chat' | 'Code' | 'Browser';
 export const petLabels={omi:'Omi',khushi:'Khushi',mitsuri:'Blossom',itachi:'Cinder',madara:'Onyx',naruto:'Sunny',jinwoo:'Dusk',nezuko:'Peony',hinata:'Iris',yor:'Velvet',anya:'Pip',lightning:'Dash',gojo:'Gojo'} as const;
 export type Mascot=keyof typeof petLabels;
 export function isMascot(value:unknown):value is Mascot{return typeof value==='string' && Object.hasOwn(petLabels,value);}
@@ -222,7 +222,7 @@ export function Sidebar({history,phones,today,latest,folder,workspace,ready,file
 }
 
 const panels: [Panel, OmiIconName][] = [
-  ['Chat', 'chat'], ['Activity', 'activity'], ['Files', 'files'], ['Terminal', 'terminal'], ['Browser', 'browser'],
+  ['Chat', 'chat'], ['Code', 'terminal'], ['Browser', 'browser'],
 ];
 
 export function Toolbar({width, panel, onPanel, workspace, onWorkspace, onOptions}: {
@@ -235,7 +235,7 @@ export function Toolbar({width, panel, onPanel, workspace, onWorkspace, onOption
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabs}>
       {panels.map(([value, icon]) => {
         const active = value === panel;
-        return <SurfaceButton key={value} tooltip={value} accessibilityLabel={value}
+        return <SurfaceButton key={value} tooltip={value} accessibilityLabel={value==='Code'?'Omi Code':value}
           accessibilityState={{selected: active}} style={[s.tab, small && {paddingHorizontal: 8},
             active && {backgroundColor: p.elevated}]} onPress={() => onPanel(value)}>
           <OmiIcon name={icon} size={16} color={active ? p.accent : p.muted}/>
